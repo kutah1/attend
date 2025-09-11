@@ -71,17 +71,24 @@ const HeadteacherDashboard = () => {
     const loadDashboardData = async () => {
         setIsLoading(true);
         try {
-            const [studentsData, classesData, todayAttendance] = await Promise.all([
+            const [studentsResult, classesResult, attendanceResult] = await Promise.all([
                 enhancedApi.getStudents(),
                 enhancedApi.getClasses(),
                 enhancedApi.getAttendance({ date: getTodayDateString() })
             ]);
 
+            // Extract data from normalized responses
+            const studentsData = studentsResult.success ? studentsResult.data : studentsResult;
+            const classesData = classesResult.success ? classesResult.data : classesResult;
+            const todayAttendance = attendanceResult.success ? attendanceResult.data : attendanceResult;
+
             // Calculate stats
-            const totalStudents = studentsData.length;
-            const totalClasses = classesData.length;
-            const presentToday = todayAttendance.filter(att => att.status === 'present').length;
-            const absentToday = todayAttendance.filter(att => att.status === 'absent').length;
+            const totalStudents = Array.isArray(studentsData) ? studentsData.length : 0;
+            const totalClasses = Array.isArray(classesData) ? classesData.length : 0;
+            const presentToday = Array.isArray(todayAttendance) ? 
+                todayAttendance.filter(att => att.status === 'present').length : 0;
+            const absentToday = Array.isArray(todayAttendance) ? 
+                todayAttendance.filter(att => att.status === 'absent').length : 0;
 
             setStats({
                 totalStudents,

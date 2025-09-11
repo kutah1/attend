@@ -28,8 +28,9 @@ const TeacherDashboard = () => {
 
     const loadClasses = async () => {
         try {
-            const classData = await enhancedApi.getClasses({ teacherId: user?.id });
-            setClasses(classData);
+            const result = await enhancedApi.getClasses({ teacherId: user?.id });
+            const classData = result.success ? result.data : result;
+            setClasses(Array.isArray(classData) ? classData : []);
             if (classData.length > 0) {
                 setSelectedClass(classData[0].id);
             }
@@ -40,8 +41,9 @@ const TeacherDashboard = () => {
 
     const loadSessions = async () => {
         try {
-            const sessionData = await enhancedApi.getSessions();
-            setSessions(sessionData);
+            const result = await enhancedApi.getSessions();
+            const sessionData = result.success ? result.data : result;
+            setSessions(Array.isArray(sessionData) ? sessionData : []);
             if (sessionData.length > 0) {
                 setSelectedSession(sessionData[0].id);
             }

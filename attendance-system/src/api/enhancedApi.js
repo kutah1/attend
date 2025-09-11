@@ -38,7 +38,28 @@ class EnhancedApiClient {
     if (this.preferBackend && this.backendAvailable !== false) {
       try {
         const result = await backendMethod.apply(this.backendApi, args);
-        return result;
+        
+        // Ensure consistent response format
+        if (result && typeof result === 'object') {
+          if (result.success !== undefined) {
+            // Already in { success, data, error } format
+            return result;
+          } else if (Array.isArray(result) || result.data !== undefined) {
+            // Raw data or data wrapper - normalize it
+            return {
+              success: true,
+              data: result.data || result,
+              error: null
+            };
+          }
+        }
+        
+        // For other types (string, number, etc)
+        return {
+          success: true,
+          data: result,
+          error: null
+        };
       } catch (error) {
         console.warn('Backend method failed, falling back to legacy:', error.message);
         
@@ -51,8 +72,28 @@ class EnhancedApiClient {
       }
     }
     
-    // Use legacy method
-    return await legacyMethod.apply(this.legacyApi, args);
+    // Use legacy method and normalize its response
+    try {
+      const result = await legacyMethod.apply(this.legacyApi, args);
+      
+      // Legacy methods might return raw data or { success, data } format
+      if (result && typeof result === 'object' && result.success !== undefined) {
+        return result;
+      }
+      
+      // Wrap raw legacy data
+      return {
+        success: true,
+        data: result,
+        error: null
+      };
+    } catch (error) {
+      return {
+        success: false,
+        data: null,
+        error: error.message
+      };
+    }
   }
 
   // --- Authentication Methods ---

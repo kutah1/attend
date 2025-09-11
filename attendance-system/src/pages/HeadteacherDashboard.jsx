@@ -116,6 +116,27 @@ const HeadteacherDashboard = () => {
         }
     };
 
+    const handleDownloadTodaysAttendance = async () => {
+        try {
+            const today = getTodayDateString();
+            const result = await enhancedApi.get(`/attendance/export?date=${today}`);
+            
+            // It's a blob response
+            const blob = new Blob([result.data], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `attendance-${today}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+
+        } catch (error) {
+            console.error('Failed to download attendance report:', error);
+            // You might want to show an error to the user here
+        }
+    };
+
     const getStatusColor = (status) => {
         switch (status) {
             case 'present': return 'text-green-600 bg-green-100';
@@ -134,6 +155,12 @@ const HeadteacherDashboard = () => {
                         <h1 className="text-2xl font-bold text-gray-900">Headteacher Dashboard</h1>
                         <div className="flex items-center space-x-4">
                             <span className="text-gray-700">Welcome, {user?.email}</span>
+                            <button
+                                onClick={handleDownloadTodaysAttendance}
+                                className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700"
+                            >
+                                Download Today's Attendance
+                            </button>
                             <button
                                 onClick={logout}
                                 className="bg-red-600 text-white px-4 py-2 rounded-md hover:bg-red-700"

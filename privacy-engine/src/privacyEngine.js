@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs-extra');
 const sqlite3 = require('sqlite3').verbose();
+const { encrypt, decrypt } = require('./crypto');
 const { promisify } = require('util');
 
 /**
@@ -11,11 +12,14 @@ const { promisify } = require('util');
  */
 class PrivacyEngine {
   constructor(dataDir = './data') {
+    this.fs = fs; // Expose fs for manager
     this.dataDir = dataDir;
     this.saltPath = path.join(dataDir, 'salt.txt');
     this.dbPath = path.join(dataDir, 'local.db');
+    this.encryptedDbPath = path.join(dataDir, 'local.db.encrypted');
     this.salt = null;
     this.db = null;
+    this.isLocked = true;
   }
 
   /**
@@ -34,9 +38,64 @@ class PrivacyEngine {
     
     // Load or generate salt
     await this.ensureSalt();
-    
-    // Initialize database
+
+    // Check if the database exists in any form
+    const unencryptedDbExists = await fs.pathExists(this.dbPath);
+    const encryptedDbExists = await fs.pathExists(this.encryptedDbPath);
+
+    if (!unencryptedDbExists && !encryptedDbExists) {
+        // This is a true first run. The database needs to be created and encrypted.
+        this.isLocked = true; // Will be handled by NEEDS_INITIAL_SETUP state in manager
+    } else if (unencryptedDbExists && !encryptedDbExists) {
+        // Legacy unencrypted database exists. It must be migrated.
+        this.isLocked = true; // Will be handled by NEEDS_MIGRATION state in manager
+    } else {
+        // Encrypted database exists. This is the normal state.
+        this.isLocked = true;
+    }
+  }
+
+  /**
+   * Migrates an existing unencrypted database to an encrypted one.
+   * @param {string} password - The password to encrypt the database with.
+   */
+  async migrateToEncrypted(password) {
+    const unencryptedDbExists = await fs.pathExists(this.dbPath);
+    if (!unencryptedDbExists) {
+        throw new Error('Unencrypted database not found for migration.');
+    }
+
+    // 1. Initialize the engine with the existing unencrypted database
     await this.initializeDatabase();
+
+    // 2. Lock it, which serializes, encrypts, and saves it to disk
+    await this.lock(password);
+
+    // 3. The unencrypted file is removed by the lock() function.
+    this.isLocked = true;
+  }
+
+  /**
+   * Creates the very first database, and immediately encrypts it.
+   * This should only be called on a completely new setup.
+   * @param {string} password - The initial password for the database.
+   */
+  async initializeAndEncryptFirstDatabase(password) {
+    const unencryptedDbExists = await fs.pathExists(this.dbPath);
+    const encryptedDbExists = await fs.pathExists(this.encryptedDbPath);
+
+    if (unencryptedDbExists || encryptedDbExists) {
+        throw new Error('Database already exists. This function is for initial setup only.');
+    }
+
+    // 1. Create a temporary in-memory database
+    await this.initializeDatabase();
+    
+    // 2. Immediately lock it, which serializes, encrypts, and saves it to disk
+    await this.lock(password);
+
+    // 3. The engine is now in a clean, locked state.
+    this.isLocked = true;
   }
 
   /**
@@ -53,6 +112,9 @@ class PrivacyEngine {
     
     if (await fs.pathExists(this.dbPath)) {
       await fs.remove(this.dbPath);
+    }
+    if (await fs.pathExists(this.encryptedDbPath)) {
+        await fs.remove(this.encryptedDbPath);
     }
     
     this.salt = null;
@@ -82,9 +144,12 @@ class PrivacyEngine {
   /**
    * Initialize SQLite database with schema
    */
-  async initializeDatabase() {
+  async initializeDatabase(dbBuffer = null) {
     return new Promise((resolve, reject) => {
-      this.db = new sqlite3.Database(this.dbPath, (err) => {
+      // Use in-memory database if a buffer is provided (for decryption)
+      const dbPath = dbBuffer ? ':memory:' : this.dbPath;
+
+      this.db = new sqlite3.Database(dbPath, (err) => {
         if (err) {
           reject(err);
           return;
@@ -173,7 +238,21 @@ class PrivacyEngine {
           if (err) {
             reject(err);
           } else {
-            resolve();
+            // If a buffer is provided, it means we are loading a decrypted database.
+            // The `deserialize` method is the correct and secure way to do this,
+            // as it loads the database directly into the in-memory instance
+            // without writing an unencrypted file to disk.
+            if (dbBuffer) {
+              this.db.deserialize(dbBuffer, (err) => {
+                if (err) {
+                  reject(new Error('Failed to deserialize database from buffer: ' + err.message));
+                } else {
+                  resolve();
+                }
+              });
+            } else {
+              resolve();
+            }
           }
         });
       });
@@ -190,10 +269,97 @@ class PrivacyEngine {
           if (err) {
             console.error('Error closing database:', err);
           }
+          this.db = null;
           resolve();
         });
       });
     }
+  }
+
+  /**
+   * Encrypts the database and locks the engine.
+   * @param {string} password - The password to encrypt the database with.
+   */
+  async lock(password) {
+    if (!this.db) {
+        throw new Error('Database not initialized. Cannot lock.');
+    }
+
+    const dbBuffer = await new Promise((resolve, reject) => {
+        this.db.serialize((err) => {
+            if (err) reject(err);
+            else resolve(this.db.serialize());
+        });
+    });
+
+    const encryptedData = await encrypt(dbBuffer, password);
+    
+    // Atomically write the encrypted database file
+    const tempPath = this.encryptedDbPath + '.tmp';
+    await fs.writeFile(tempPath, encryptedData);
+    await fs.rename(tempPath, this.encryptedDbPath);
+    
+    await this.closeDatabase();
+    this.isLocked = true;
+
+    // Securely remove the unencrypted database if it exists
+    if (await fs.pathExists(this.dbPath)) {
+        await fs.remove(this.dbPath);
+    }
+  }
+
+    /**
+   * Decrypts the database and unlocks the engine.
+   * @param {string} password - The password to decrypt the database with.
+   */
+  async unlock(password) {
+    if (!this.isLocked) {
+        return; // Already unlocked
+    }
+
+    if (!await fs.pathExists(this.encryptedDbPath)) {
+        throw new Error('Encrypted database not found.');
+    }
+
+    const encryptedData = await fs.readFile(this.encryptedDbPath);
+    try {
+        const dbBuffer = await decrypt(encryptedData, password);
+        await this.initializeDatabase(dbBuffer);
+        this.isLocked = false;
+    } catch (error) {
+        console.error("Decryption failed:", error);
+        throw new Error('Invalid password or corrupted data.');
+    }
+  }
+
+  /**
+   * Promisified version of db.all
+   */
+  getAllStudentsRaw() {
+    return new Promise((resolve, reject) => {
+      this.db.all('SELECT local_id, status FROM students_local', (err, rows) => {
+        if (err) reject(err);
+        else resolve(rows);
+      });
+    });
+  }
+
+  /**
+   * Deactivate a list of students by their local_id
+   */
+  deactivateStudents(localIds) {
+    return new Promise((resolve, reject) => {
+      if (!localIds || localIds.length === 0) {
+        return resolve({ changes: 0 });
+      }
+      const placeholders = localIds.map(() => '?').join(',');
+      const sql = `UPDATE students_local SET status = 'inactive', updated_at = CURRENT_TIMESTAMP WHERE local_id IN (${placeholders})`;
+      
+      this.db.run(sql, localIds, function(err) {
+        if (err) reject(err);
+        else resolve({ changes: this.changes });
+      });
+    });
   }
 
   /**
@@ -249,27 +415,44 @@ class PrivacyEngine {
     const classToken = await this.generateClassToken(studentData.class_name);
     const attributesHash = this.computeAttributesHash(studentData);
 
+    const existing = await new Promise((resolve, reject) => {
+      this.db.get('SELECT student_token FROM students_local WHERE local_id = ?', [studentData.local_id], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
+
     return new Promise((resolve, reject) => {
-      const sql = `
-        INSERT OR REPLACE INTO students_local 
-        (student_token, local_id, full_name, class_token, status, effective_from, effective_to, attributes_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `;
+      const sql = existing
+        ? `UPDATE students_local SET full_name = ?, class_token = ?, status = ?, effective_from = ?, effective_to = ?, attributes_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE student_token = ?`
+        : `INSERT INTO students_local (full_name, class_token, status, effective_from, effective_to, attributes_hash, student_token, local_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+
+      const params = existing
+        ? [
+            studentData.full_name,
+            classToken,
+            studentData.status || 'active',
+            studentData.effective_from,
+            studentData.effective_to,
+            attributesHash,
+            studentToken
+          ]
+        : [
+            studentData.full_name,
+            classToken,
+            studentData.status || 'active',
+            studentData.effective_from,
+            studentData.effective_to,
+            attributesHash,
+            studentToken,
+            studentData.local_id
+          ];
       
-      this.db.run(sql, [
-        studentToken,
-        studentData.local_id,
-        studentData.full_name,
-        classToken,
-        studentData.status || 'active',
-        studentData.effective_from,
-        studentData.effective_to,
-        attributesHash
-      ], function(err) {
+      this.db.run(sql, params, function(err) {
         if (err) {
           reject(err);
         } else {
-          resolve({ studentToken, changes: this.changes });
+          resolve({ studentToken, changes: this.changes, isNew: !existing });
         }
       });
     });
@@ -403,6 +586,35 @@ class PrivacyEngine {
           reject(err);
         } else {
           resolve({ id: this.lastID, changes: this.changes });
+        }
+      });
+    });
+  }
+
+  /**
+   * Get attendance records by date
+   */
+  async getAttendanceByDate(date) {
+    return new Promise((resolve, reject) => {
+      const sql = `
+        SELECT 
+          s.local_id as student_id,
+          s.full_name as student_name,
+          a.status,
+          a.att_date as date,
+          a.period,
+          a.reason_code
+        FROM attendance_local a
+        JOIN students_local s ON a.student_token = s.student_token
+        WHERE a.att_date = ?
+        ORDER BY s.full_name, a.period
+      `;
+      
+      this.db.all(sql, [date], (err, rows) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolve(rows);
         }
       });
     });

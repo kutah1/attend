@@ -177,14 +177,20 @@ class SyncService {
    * Prepare student record for cloud (anonymized)
    */
   prepareStudentForCloud(payload) {
+    // Ensure all required fields are present
+    if (!payload.student_token) {
+      throw new Error('Missing student_token in student payload');
+    }
+
     return {
       school_id: this.getSchoolIdFromSession(),
       student_token: payload.student_token,
-      class_token: payload.class_token,
-      status: payload.status,
-      effective_from: payload.effective_from,
-      effective_to: payload.effective_to,
-      attributes_hash: payload.attributes_hash
+      class_token: payload.class_token || null, // Ensure class_token is not undefined
+      status: payload.status || 'active', // Default to active if status is missing
+      // The following fields are often not in the outbox for a simple status change
+      effective_from: payload.effective_from || null,
+      effective_to: payload.effective_to || null,
+      attributes_hash: payload.attributes_hash || null
     };
   }
 

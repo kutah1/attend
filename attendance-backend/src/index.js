@@ -16,6 +16,9 @@ const {
 // Import routes
 const adminRoutes = require('./routes/admin');
 const schoolRoutes = require('./routes/school');
+const rosterRoutes = require('./routes/roster');
+const attendanceRoutes = require('./routes/attendance');
+const systemRoutes = require('./routes/system');
 
 /**
  * Main Express application for attendance backend
@@ -46,8 +49,14 @@ app.get('/api/health', healthCheck);
 app.use('/api', apiRateLimit);
 
 // Mount route handlers
-app.use('/api/admin', adminRoutes);
-app.use('/api/school', schoolRoutes);
+// System routes are mounted first and are not protected by the global lock
+app.use('/api/system', systemRoutes);
+
+// All other API routes are protected by the database lock check
+app.use('/api/admin', systemRoutes.checkLock, adminRoutes);
+app.use('/api/school', systemRoutes.checkLock, schoolRoutes);
+app.use('/api/admin', systemRoutes.checkLock, rosterRoutes); // Mount roster routes under admin
+app.use('/api/attendance', systemRoutes.checkLock, attendanceRoutes);
 
 // API documentation endpoint
 app.get('/api', (req, res) => {
@@ -123,6 +132,10 @@ app.use(errorHandler);
  */
 const startServer = async () => {
   try {
+    // Initialize the Privacy Engine Manager
+    const privacyEngineManager = require('./services/privacyEngineManager');
+    await privacyEngineManager.initialize();
+
     const port = config.PORT;
     
     const server = app.listen(port, () => {
@@ -144,9 +157,17 @@ const startServer = async () => {
     });
 
     // Graceful shutdown
-    const gracefulShutdown = (signal) => {
+    const gracefulShutdown = async (signal) => {
       console.log(`\n📴 Received ${signal}, shutting down gracefully...`);
       
+      try {
+        // Attempt to auto-lock the database before shutting down
+        await privacyEngineManager.emergencyLock();
+      } catch (lockError) {
+        console.error('🚨 CRITICAL: Emergency lock failed during shutdown!', lockError);
+        // We still want to attempt to shut down, so we don't hang the process.
+      }
+
       server.close((err) => {
         if (err) {
           console.error('❌ Error during server shutdown:', err);

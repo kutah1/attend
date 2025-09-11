@@ -127,29 +127,33 @@ class RosterImporter {
    */
   async importFromCsv(filePath, options = {}) {
     const { dryRun = false, replaceExisting = false } = options;
-    
+
     // Validate file
     const fileValidation = await this.validateFile(filePath);
     if (!fileValidation.valid) {
       throw new Error(`File validation failed: ${fileValidation.errors.join(', ')}`);
     }
-    
+
     // Parse CSV
     const { records, errors: parseErrors, totalLines } = await this.parseCSV(filePath);
     
-    if (records.length === 0) {
-      throw new Error('No valid records found in CSV file');
-    }
-    
     const result = {
-      totalRecords: records.length,
-      studentsProcessed: 0,
+      studentsAdded: 0,
+      studentsUpdated: 0,
+      studentsDeactivated: 0,
       classesProcessed: 0,
-      recordsUpdated: 0,
-      recordsSkipped: 0,
       errors: [...parseErrors]
     };
-    
+
+    if (records.length === 0) {
+        if (parseErrors.length > 0) {
+            // If there are parsing errors, we shouldn't proceed, even if no records were produced.
+            // The errors are already in the result object, so we can just return it.
+            return result;
+        }
+        // If the file is empty and has no parsing errors, it's a valid scenario (e.g., to deactivate all students).
+    }
+
     if (dryRun) {
       // Dry run - just analyze
       const classes = new Set();
@@ -157,72 +161,95 @@ class RosterImporter {
         classes.add(record.class_name);
       });
       
-      result.studentsProcessed = records.length;
+      result.studentsAdded = records.length; // Approximate
       result.classesProcessed = classes.size;
       
       return result;
     }
-    
-    // Process records in batches
-    const batchSize = 100;
-    const classes = new Map();
-    
-    for (let i = 0; i < records.length; i += batchSize) {
-      const batch = records.slice(i, i + batchSize);
-      
-      for (const record of batch) {
-        try {
-          // Track unique classes
-          if (!classes.has(record.class_name)) {
-            classes.set(record.class_name, {
-              class_name: record.class_name,
-              year_group: record.year_group
-            });
-          }
-          
-          // Upsert student
-          const studentResult = await this.engine.upsertStudent(record);
-          
-          if (studentResult.changes > 0) {
-            result.recordsUpdated++;
-          }
-          
-          result.studentsProcessed++;
-          
-          // Add to outbox for sync
+
+    // --- Start of transactional logic ---
+    const db = this.engine.db;
+    await new Promise((resolve, reject) => db.run('BEGIN TRANSACTION', err => err ? reject(err) : resolve()));
+
+    try {
+      // Get all current student local_ids from the database
+      const existingDbStudents = await this.engine.getAllStudentsRaw();
+      const existingDbIds = new Map(existingDbStudents.map(s => [s.local_id, s.status]));
+
+      // Get all local_ids from the new CSV
+      const csvIds = new Set(records.map(r => r.local_id));
+
+      // Find students to mark as inactive (in DB but not in new CSV)
+      const idsToDeactivate = [...existingDbIds.keys()].filter(id => 
+        !csvIds.has(id) && existingDbIds.get(id) === 'active'
+      );
+
+      // Process records from CSV
+      for (const record of records) {
+        const upsertResult = await this.engine.upsertStudent(record);
+        if (upsertResult.isNew) {
+          result.studentsAdded++;
+        } else {
+          result.studentsUpdated++;
+        }
+        // Add to outbox for sync
+        await this.engine.addToOutbox('student', {
+          student_token: upsertResult.studentToken,
+          class_token: await this.engine.generateClassToken(record.class_name),
+          status: record.status,
+        });
+      }
+
+      // Deactivate students not in the new roster
+      if (idsToDeactivate.length > 0) {
+        await this.engine.deactivateStudents(idsToDeactivate);
+        result.studentsDeactivated = idsToDeactivate.length;
+
+        // Add deactivations to outbox
+        for (const localId of idsToDeactivate) {
+          const studentToken = await this.engine.generateStudentToken(localId);
           await this.engine.addToOutbox('student', {
-            student_token: studentResult.studentToken,
-            class_token: await this.engine.generateClassToken(record.class_name),
-            status: record.status,
-            effective_from: record.effective_from,
-            effective_to: record.effective_to
+            student_token: studentToken,
+            class_token: null, 
+            status: 'inactive',
           });
-          
-        } catch (error) {
-          result.errors.push(`Line ${record._lineNumber}: ${error.message}`);
         }
       }
-    }
-    
-    // Insert classes
-    for (const [className, classData] of classes) {
-      try {
+      
+      // Process classes
+      const classes = new Map();
+      records.forEach(record => {
+        if (!classes.has(record.class_name)) {
+          classes.set(record.class_name, {
+            class_name: record.class_name,
+            year_group: record.year_group
+          });
+        }
+      });
+
+      for (const [className, classData] of classes) {
         const classResult = await this.engine.upsertClass(classData);
         result.classesProcessed++;
         
-        // Add to outbox for sync
         await this.engine.addToOutbox('class', {
           class_token: classResult.classToken,
           class_name: classData.class_name,
           year_group: classData.year_group
         });
-        
-      } catch (error) {
-        result.errors.push(`Class ${className}: ${error.message}`);
       }
+
+      await new Promise((resolve, reject) => db.run('COMMIT', err => err ? reject(err) : resolve()));
+      return result;
+
+    } catch (error) {
+      await new Promise((resolve, reject) => db.run('ROLLBACK', err => {
+          // Don't reject on rollback error, just log it. The primary error is more important.
+          if (err) console.error('CRITICAL: Failed to rollback transaction!', err);
+          resolve();
+      }));
+      // Throw a new, more specific error that signals a catastrophic failure.
+      throw new Error(`Roster import failed due to a database error and the transaction was rolled back. Original error: ${error.message}`);
     }
-    
-    return result;
   }
 
   /**

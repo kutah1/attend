@@ -13,6 +13,7 @@ import Student from './components/student/Student'
 import ProtectedRoute from './components/Auth/ProtectedRoute'
 import TeacherDashboard from './pages/TeacherDashboard'
 import HeadteacherDashboard from './pages/HeadteacherDashboard'
+import PrivacyManager from './components/privacy/PrivacyManager'
 
 const App = () => {
   return (
@@ -57,6 +58,11 @@ const App = () => {
           <Route path="/students" element={
             <ProtectedRoute>
               <Student />
+            </ProtectedRoute>
+          } />
+          <Route path="/privacy" element={
+            <ProtectedRoute>
+              <PrivacyManager />
             </ProtectedRoute>
           } />
           <Route path="*" element={<Navigate to="/login" replace />} />

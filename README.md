@@ -192,6 +192,13 @@ const result = await enhancedApi.getStudents();
 - CORS configuration
 - Input validation with Yup schemas
 
+### Backup and Restore
+The privacy engine includes a secure, password-protected backup and restore mechanism to prevent data loss from hardware failure. This is a critical operational task for any school administrator.
+
+- **Encrypted Backups**: Uses AES-256-GCM to encrypt a compressed archive of the local database and salt file.
+- **Password Protection**: Backups are useless without the administrator-provided password, which is never stored.
+- **CLI Commands**: Easy-to-use commands for creating and restoring backups.
+
 ## 🧪 Testing & Development
 
 ### Run Tests
@@ -219,6 +226,8 @@ privacy-engine init                           # Initialize system
 privacy-engine import-roster roster.csv       # Import student data
 privacy-engine status                         # Check system status
 privacy-engine tokenize student "STU001"      # Generate token
+privacy-engine backup ./backup.enc            # Create secure backup
+privacy-engine restore ./backup.enc           # Restore from backup
 
 # Backend API
 attendance-backend-cli init                   # Initialize database

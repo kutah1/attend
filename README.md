@@ -161,10 +161,28 @@ const result = await enhancedApi.getStudents();
 - `POST /sync` - Start sync process
 - `GET /sync/status` - Get sync status  
 - `GET /stats` - Local database statistics
-- `POST /attendance` - Mark attendance records
-- `GET /attendance/recent` - Recent attendance
-- `GET /students/by-class/:token` - Students by class
-- `GET /classes` - All classes
+
+#### Attendance Routes (`/api/attendance/`) - Requires Auth
+- `GET /:id` - Get attendance record with version
+- `PUT /:id` - Update attendance with version control
+- `POST /` - Create new attendance record
+- `GET /:id/history` - Get version history
+- `POST /:id/resolve` - Resolve version conflicts
+- `POST /batch` - Batch create attendance records
+- `PUT /batch` - Batch update with version control
+- `GET /recent` - Get recent attendance records
+
+#### Student Routes (`/api/students/`) - Requires Auth
+- `GET /by-class/:token` - Students by class
+- `GET /:id` - Get student with version
+- `PUT /:id` - Update student with version control
+- `GET /:id/history` - Get student version history
+
+#### Class Routes (`/api/classes/`) - Requires Auth
+- `GET /` - List all classes
+- `GET /:id` - Get class with version
+- `PUT /:id` - Update class with version control
+- `GET /:id/history` - Get class version history
 
 #### Admin Routes (`/api/admin/`) - Admin Only
 - `GET /schools` - List all schools
@@ -179,18 +197,58 @@ const result = await enhancedApi.getStudents();
 - School ID in `app_metadata` for multi-tenancy
 - Row Level Security (RLS) policies
 - Trial/payment status enforcement
+- Automatic API key rotation with overlap periods
+- HMAC request signing for secure communication
+- Brute force protection with rate limiting and lockouts
+- Comprehensive audit logging system
 
 ### Privacy Protection
 - Local-only PII storage
 - Deterministic tokenization with per-school salts
 - Zero PII in cloud databases
 - Encrypted local storage options
+- Version control and conflict resolution
+- Data integrity verification
+
+### API Security
+- Automatic API key rotation every 24 hours
+- 1-hour overlap period for smooth transitions
+- Request signing with HMAC-SHA256
+- Timestamp validation and nonce checking
+- Rate limiting with progressive delays
+- Account lockout after failed attempts
+
+### Data Protection
+- Parameterized SQL queries
+- Input validation and sanitization
+- Query builder with type safety
+- SQL injection prevention
+- XSS protection headers
+- CSRF token validation
+
+### Audit & Monitoring
+- Comprehensive event logging
+- Secure, encrypted audit trails
+- Automatic log rotation
+- Tamper-evident logging
+- Version history tracking
+- Change tracking and conflict detection
+
+### Version Control
+- Optimistic concurrency control
+- Three-way merge strategy
+- Automatic conflict detection
+- User-friendly conflict resolution UI
+- Version history with rollback capability
+- Secure sync protocol
 
 ### Rate Limiting & Security
 - Express rate limiting by IP
 - Helmet security headers
 - CORS configuration
 - Input validation with Yup schemas
+- Progressive rate limiting
+- Intelligent brute force detection
 
 ### Backup and Restore
 The privacy engine includes a secure, password-protected backup and restore mechanism to prevent data loss from hardware failure. This is a critical operational task for any school administrator.

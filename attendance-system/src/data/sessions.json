@@ -1,0 +1,5 @@
+[
+  { "id": "morning", "name": "Morning Session", "startTime": "08:00", "endTime": "12:00", "isActive": true },
+  { "id": "afternoon", "name": "Afternoon Session", "startTime": "13:00", "endTime": "17:00", "isActive": true },
+  { "id": "evening", "name": "Evening Session", "startTime": "18:00", "endTime": "21:00", "isActive": false }
+]

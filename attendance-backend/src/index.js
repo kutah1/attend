@@ -1,0 +1,191 @@
+const express = require('express');
+const path = require('path');
+const config = require('./config');
+
+// Import middleware
+const { 
+  cors, 
+  helmet, 
+  validateRequest, 
+  requestLogger, 
+  errorHandler, 
+  healthCheck,
+  apiRateLimit
+} = require('./middleware/security');
+
+// Import routes
+const adminRoutes = require('./routes/admin');
+const schoolRoutes = require('./routes/school');
+
+/**
+ * Main Express application for attendance backend
+ * Provides REST API for sync operations and admin management
+ */
+const app = express();
+
+// Trust proxy for accurate IP addresses behind reverse proxy
+app.set('trust proxy', 1);
+
+// Security middleware
+app.use(helmet);
+app.use(cors);
+
+// Request parsing
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Request validation and logging
+app.use(validateRequest);
+app.use(requestLogger);
+
+// Health check endpoint (no auth required)
+app.get('/health', healthCheck);
+app.get('/api/health', healthCheck);
+
+// API routes with rate limiting
+app.use('/api', apiRateLimit);
+
+// Mount route handlers
+app.use('/api/admin', adminRoutes);
+app.use('/api/school', schoolRoutes);
+
+// API documentation endpoint
+app.get('/api', (req, res) => {
+  res.json({
+    name: 'Attendance Backend API',
+    version: '1.0.0',
+    environment: config.NODE_ENV,
+    endpoints: {
+      admin: {
+        baseUrl: '/api/admin',
+        description: 'Admin operations for managing schools and users',
+        endpoints: [
+          'GET /schools - List all schools with usage stats',
+          'GET /schools/:id - Get specific school details',
+          'POST /schools - Create new school',
+          'PUT /schools/:id - Update school status',
+          'POST /schools/:id/extend-trial - Extend school trial',
+          'POST /schools/:id/admin - Create admin user for school',
+          'GET /stats - Get system statistics',
+          'GET /test-connection - Test Supabase connection'
+        ]
+      },
+      school: {
+        baseUrl: '/api/school',
+        description: 'School-specific operations (requires authentication)',
+        endpoints: [
+          'POST /sync - Start sync process',
+          'GET /sync/status - Get sync status',
+          'GET /stats - Get local database stats',
+          'POST /attendance - Mark attendance records',
+          'GET /attendance/recent - Get recent attendance',
+          'GET /students/by-class/:token - Get students by class',
+          'GET /classes - Get all classes'
+        ]
+      }
+    },
+    authentication: 'Bearer token required for /api/school endpoints',
+    documentation: 'See README.md for detailed API documentation'
+  });
+});
+
+// Handle 404 for API routes
+app.use('/api/*', (req, res) => {
+  res.status(404).json({
+    error: 'API endpoint not found',
+    code: 'ENDPOINT_NOT_FOUND',
+    path: req.path,
+    method: req.method
+  });
+});
+
+// Serve static files in production (frontend build)
+if (config.NODE_ENV === 'production') {
+  const staticPath = path.join(__dirname, '..', 'public');
+  app.use(express.static(staticPath));
+  
+  // Serve React app for non-API routes
+  app.get('*', (req, res) => {
+    res.sendFile(path.join(staticPath, 'index.html'));
+  });
+} else {
+  // Development - redirect root to API docs
+  app.get('/', (req, res) => {
+    res.redirect('/api');
+  });
+}
+
+// Global error handler (must be last)
+app.use(errorHandler);
+
+/**
+ * Start server
+ */
+const startServer = async () => {
+  try {
+    const port = config.PORT;
+    
+    const server = app.listen(port, () => {
+      console.log('🚀 Attendance Backend Server Started');
+      console.log('═'.repeat(50));
+      console.log(`📍 Environment: ${config.NODE_ENV}`);
+      console.log(`🌐 Server URL: http://localhost:${port}`);
+      console.log(`📋 API Documentation: http://localhost:${port}/api`);
+      console.log(`❤️  Health Check: http://localhost:${port}/health`);
+      console.log('═'.repeat(50));
+      
+      if (config.NODE_ENV === 'development') {
+        console.log('💡 Development Tips:');
+        console.log('  • Use /api/admin for school management');
+        console.log('  • Use /api/school for authenticated operations');
+        console.log('  • Check /health for server status');
+        console.log('  • Use CLI: npm run cli init');
+      }
+    });
+
+    // Graceful shutdown
+    const gracefulShutdown = (signal) => {
+      console.log(`\n📴 Received ${signal}, shutting down gracefully...`);
+      
+      server.close((err) => {
+        if (err) {
+          console.error('❌ Error during server shutdown:', err);
+          process.exit(1);
+        }
+        
+        console.log('✅ Server closed successfully');
+        process.exit(0);
+      });
+    };
+
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+    // Handle unhandled promise rejections
+    process.on('unhandledRejection', (reason, promise) => {
+      console.error('❌ Unhandled Promise Rejection:', reason);
+      console.error('Promise:', promise);
+      // Don't exit in development
+      if (config.NODE_ENV === 'production') {
+        process.exit(1);
+      }
+    });
+
+    // Handle uncaught exceptions
+    process.on('uncaughtException', (error) => {
+      console.error('❌ Uncaught Exception:', error);
+      process.exit(1);
+    });
+
+  } catch (error) {
+    console.error('❌ Failed to start server:', error);
+    process.exit(1);
+  }
+};
+
+// Start server if this file is run directly
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = app;

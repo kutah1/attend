@@ -1,0 +1,45 @@
+{
+  "name": "attendance-backend",
+  "version": "1.0.0",
+  "description": "Privacy-first school attendance backend with local SQLite and cloud sync",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "nodemon src/index.js",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "cli": "node src/cli/index.js",
+    "import-roster": "node src/cli/import-roster.js",
+    "sync": "node src/cli/sync.js",
+    "init-school": "node src/cli/init-school.js"
+  },
+  "keywords": ["attendance", "privacy", "education", "supabase", "sqlite"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.38.1",
+    "sqlite3": "^5.1.6",
+    "csv-parser": "^3.0.0",
+    "dotenv": "^16.3.1",
+    "express": "^4.18.2",
+    "yup": "^1.3.3",
+    "commander": "^11.1.0",
+    "chalk": "^4.1.2",
+    "ora": "^5.4.1",
+    "inquirer": "^8.2.6",
+    "bcryptjs": "^2.4.3",
+    "jsonwebtoken": "^9.0.2",
+    "cors": "^2.8.5",
+    "helmet": "^7.1.0",
+    "express-rate-limit": "^7.1.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1",
+    "jest": "^29.7.0",
+    "@jest/globals": "^29.7.0",
+    "supertest": "^6.3.3"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}

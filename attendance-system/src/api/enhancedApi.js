@@ -35,11 +35,36 @@ class EnhancedApiClient {
   }
 
   async withFallback(backendMethod, legacyMethod, ...args) {
+    const CircuitBreaker = require('./CircuitBreaker');
+    
+    // Initialize circuit breaker if not exists
+    if (!this.circuitBreaker) {
+      this.circuitBreaker = new CircuitBreaker({
+        failureThreshold: 3,
+        resetTimeout: 10000,
+        monitorInterval: 5000
+      });
+    }
+
+    // Get method name for circuit breaker key
+    const methodName = backendMethod.name || 'unknown';
+    const circuitKey = `backend_${methodName}`;
+
     if (this.preferBackend && this.backendAvailable !== false) {
       try {
-        const result = await backendMethod.apply(this.backendApi, args);
+        // Execute with circuit breaker protection
+        const result = await this.circuitBreaker.execute(circuitKey, async () => {
+          const response = await backendMethod.apply(this.backendApi, args);
+          
+          // Validate response structure
+          if (!response || typeof response !== 'object') {
+            throw new Error('Invalid response format from backend');
+          }
+
+          return response;
+        });
         
-        // Ensure consistent response format
+        // Process successful response
         if (result && typeof result === 'object') {
           if (result.success !== undefined) {
             // Already in { success, data, error } format
@@ -49,7 +74,8 @@ class EnhancedApiClient {
             return {
               success: true,
               data: result.data || result,
-              error: null
+              error: null,
+              source: 'backend'
             };
           }
         }
@@ -58,15 +84,37 @@ class EnhancedApiClient {
         return {
           success: true,
           data: result,
-          error: null
+          error: null,
+          source: 'backend'
         };
+
       } catch (error) {
-        console.warn('Backend method failed, falling back to legacy:', error.message);
+        // Enhanced error logging
+        console.warn('Backend method failed:', {
+          method: methodName,
+          error: error.message,
+          code: error.code,
+          circuitStatus: this.circuitBreaker.getStatus(circuitKey)
+        });
         
-        // Mark backend as unavailable if it's a connection error
-        if (error.code === 'NETWORK_ERROR') {
+        // Check for specific error types
+        if (error.code === 'CIRCUIT_OPEN') {
+          console.log(`Circuit breaker open for ${methodName}, using legacy method`);
+        } else if (error.code === 'NETWORK_ERROR') {
           this.backendAvailable = false;
+          console.log('Backend marked as unavailable due to network error');
+        } else if (error.code === 'VALIDATION_ERROR') {
+          // Don't fall back for validation errors
+          throw error;
         }
+        
+        // Store error for monitoring
+        this.lastError = {
+          timestamp: new Date(),
+          method: methodName,
+          error: error.message,
+          code: error.code
+        };
         
         // Fall through to legacy method
       }

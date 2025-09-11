@@ -13,12 +13,19 @@ const {
   apiRateLimit
 } = require('./middleware/security');
 
+// Import metrics middleware
+const { metricsMiddleware } = require('./middleware/metricsMiddleware');
+
+// Import privacy-aware tracing middleware
+const { createTracingMiddleware, tracer } = require('./middleware/privacyAwareTracingMiddleware');
+
 // Import routes
 const adminRoutes = require('./routes/admin');
 const schoolRoutes = require('./routes/school');
 const rosterRoutes = require('./routes/roster');
 const attendanceRoutes = require('./routes/attendance');
 const systemRoutes = require('./routes/system');
+const versioningRoutes = require('./routes/versioning');
 
 /**
  * Main Express application for attendance backend
@@ -32,6 +39,11 @@ app.set('trust proxy', 1);
 // Security middleware
 app.use(helmet);
 app.use(cors);
+
+// Initialize distributed tracing
+app.use(createTracingMiddleware({
+  ignorePaths: ['/health', '/api/health']
+}));
 
 // Request parsing
 app.use(express.json({ limit: '10mb' }));
@@ -57,6 +69,7 @@ app.use('/api/admin', systemRoutes.checkLock, adminRoutes);
 app.use('/api/school', systemRoutes.checkLock, schoolRoutes);
 app.use('/api/admin', systemRoutes.checkLock, rosterRoutes); // Mount roster routes under admin
 app.use('/api/attendance', systemRoutes.checkLock, attendanceRoutes);
+app.use('/api/versioning', systemRoutes.checkLock, versioningRoutes); // Mount versioning routes
 
 // API documentation endpoint
 app.get('/api', (req, res) => {
@@ -90,6 +103,15 @@ app.get('/api', (req, res) => {
           'GET /attendance/recent - Get recent attendance',
           'GET /students/by-class/:token - Get students by class',
           'GET /classes - Get all classes'
+        ]
+      },
+      versioning: {
+        baseUrl: '/api/versioning',
+        description: 'Version control and conflict resolution endpoints',
+        endpoints: [
+          'PUT /:table/:id - Update record with conflict detection',
+          'GET /:table/:id/version - Get current version of a record',
+          'GET /:table/:id/history - Get version history of a record'
         ]
       }
     },
@@ -135,6 +157,19 @@ const startServer = async () => {
     // Initialize the Privacy Engine Manager
     const privacyEngineManager = require('./services/privacyEngineManager');
     await privacyEngineManager.initialize();
+
+    // Initialize Local Metrics Manager
+    const metricsManager = require('./services/LocalMetricsManager');
+    await metricsManager.initialize();
+
+    // Add metrics middleware
+    app.use(metricsMiddleware({
+      ignorePaths: ['/health', '/api/health']
+    }));
+    
+    // Initialize privacy-aware tracing with existing Supabase client
+    const { supabase } = require('./services/SupabaseService');
+    tracer.setSupabaseClient(supabase);
 
     const port = config.PORT;
     

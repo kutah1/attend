@@ -1,10 +1,14 @@
 const jwt = require('jsonwebtoken');
 const { createClient } = require('@supabase/supabase-js');
 const config = require('../config');
+const BruteForceProtection = require('../services/BruteForceProtection');
+const ApiKeyService = require('../services/ApiKeyService');
+const RequestSigning = require('../services/RequestSigning');
 
 /**
  * Authentication middleware and helpers
- * Handles JWT verification, school_id extraction, and session validation
+ * Handles JWT verification, school_id extraction, session validation,
+ * and request signing verification
  */
 class AuthService {
   constructor() {
@@ -18,19 +22,89 @@ class AuthService {
         }
       }
     );
+    
+    this.bruteForceProtection = new BruteForceProtection();
+    this.apiKeyService = null; // Will be initialized with database
+    this.requestSigning = new RequestSigning();
   }
 
   /**
-   * Express middleware to verify JWT token
+   * Initialize services
+   */
+  async initialize(db) {
+    await this.bruteForceProtection.initialize();
+    this.apiKeyService = new ApiKeyService(db);
+    await this.apiKeyService.initialize();
+  }
+
+  /**
+   * Express middleware to verify JWT token or API key
    */
   verifyToken = async (req, res, next) => {
     try {
       const authHeader = req.headers.authorization;
       
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      if (!authHeader) {
         return res.status(401).json({
-          error: 'Missing or invalid Authorization header',
-          code: 'MISSING_TOKEN'
+          error: 'Missing Authorization header',
+          code: 'MISSING_AUTH'
+        });
+      }
+
+      // Check if it's an API key
+      if (authHeader.startsWith('ApiKey ')) {
+        const apiKey = authHeader.substring(7);
+        const validation = await this.apiKeyService.validateApiKey(apiKey);
+        
+        if (!validation.isValid) {
+          return res.status(401).json({
+            error: 'Invalid API key',
+            code: validation.reason
+          });
+        }
+
+        // Verify request signature for API key requests
+        const timestamp = req.headers['x-timestamp'];
+        const signature = req.headers['x-signature'];
+
+        if (!timestamp || !signature) {
+          return res.status(401).json({
+            error: 'Missing request signature headers',
+            code: 'MISSING_SIGNATURE'
+          });
+        }
+
+        const verification = this.requestSigning.verify(
+          validation.secret,
+          req.method,
+          req.path,
+          timestamp,
+          signature,
+          req.body
+        );
+
+        if (!verification.isValid) {
+          return res.status(401).json({
+            error: 'Invalid request signature',
+            code: verification.reason
+          });
+        }
+
+        req.user = {
+          schoolId: validation.schoolId,
+          isApiKey: true,
+          keyId: validation.keyId
+        };
+        
+        next();
+        return;
+      }
+
+      // JWT Token validation
+      if (!authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({
+          error: 'Invalid Authorization header format',
+          code: 'INVALID_AUTH_FORMAT'
         });
       }
 
@@ -171,14 +245,22 @@ class AuthService {
   /**
    * Create session for CLI operations
    */
-  async createSession(email, password) {
+  async createSession(email, password, ip) {
     try {
+      // Check for brute force protection
+      const isLocked = await this.bruteForceProtection.isLocked(email);
+      if (isLocked) {
+        throw new Error('ACCOUNT_LOCKED');
+      }
+
       const { data, error } = await this.supabaseAdmin.auth.signInWithPassword({
         email,
         password
       });
 
       if (error || !data.user) {
+        // Record failed attempt
+        await this.bruteForceProtection.recordFailedAttempt(email, ip);
         throw new Error(error?.message || 'Authentication failed');
       }
 
@@ -194,6 +276,9 @@ class AuthService {
       if (!hasAccess) {
         throw new Error('School access suspended or trial expired');
       }
+
+      // Reset failed attempts on successful login
+      await this.bruteForceProtection.resetAttempts(email);
 
       return {
         user: {

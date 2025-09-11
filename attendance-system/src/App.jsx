@@ -3,6 +3,7 @@ import {
   BrowserRouter, Route, Routes, Navigate
 } from 'react-router-dom'
 import { AuthProvider } from './contexts/AuthContext'
+import { VersionControlProvider } from './contexts/VersionControlContext'
 
 import HomePage from './components/HomePage/HomePage'
 import Login from './components/Login'
@@ -18,7 +19,8 @@ import PrivacyManager from './components/privacy/PrivacyManager'
 const App = () => {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <VersionControlProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
           <Route path="/login" element={<Login />} />
@@ -68,6 +70,7 @@ const App = () => {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </BrowserRouter>
+      </VersionControlProvider>
     </AuthProvider>
   )
 }

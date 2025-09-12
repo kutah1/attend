@@ -73,13 +73,45 @@ class EnhancedApiClient {
     return Promise.resolve();
   }
 
+  constructor() {
+    this._healthCheckInterval = null;
+    this._onBackendStatusChange = null;
+  }
+
   async healthCheck() {
     log('Performing health check');
     try {
       const response = await backendApi.get('/health');
+      if (this._onBackendStatusChange) {
+        this._onBackendStatusChange(true);
+      }
       return response.data;
     } catch (error) {
+      if (this._onBackendStatusChange) {
+        this._onBackendStatusChange(false);
+      }
       return { status: 'unhealthy', message: error.message };
+    }
+  }
+
+  onBackendStatusChange(callback) {
+    this._onBackendStatusChange = callback;
+  }
+
+  startHealthChecking(interval = 30000) {
+    if (this._healthCheckInterval) {
+      return; // Already running
+    }
+    this.healthCheck(); // Initial check
+    this._healthCheckInterval = setInterval(() => {
+      this.healthCheck();
+    }, interval);
+  }
+
+  stopHealthChecking() {
+    if (this._healthCheckInterval) {
+      clearInterval(this._healthCheckInterval);
+      this._healthCheckInterval = null;
     }
   }
 

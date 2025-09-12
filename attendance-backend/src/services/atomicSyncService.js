@@ -1,64 +1,84 @@
 const crypto = require('crypto');
-const { promisify } = require('util');
 const EventEmitter = require('events');
+const debug = require('debug')('attendance:atomic-sync');
+
+class AtomicTransactionError extends Error {
+    constructor(message, originalError = null, context = {}) {
+        super(message);
+        this.name = 'AtomicTransactionError';
+        this.originalError = originalError;
+        this.context = context;
+    }
+}
 
 class AtomicTransaction extends EventEmitter {
-    constructor() {
+    constructor(id) {
         super();
+        this.id = id;
         this.operations = [];
-        this.rollbackOperations = [];
-        this.committed = false;
-        this.rolledBack = false;
+        this.state = 'pending'; // pending, committing, committed, rolling_back, rolled_back
     }
 
-    /**
-     * Add an operation to the transaction
-     * @param {Function} operation - The operation to execute
-     * @param {Function} rollback - The rollback operation
-     */
-    addOperation(operation, rollback) {
-        if (this.committed || this.rolledBack) {
-            throw new Error('Transaction already completed');
+    addOperation(name, operation, rollback) {
+        if (this.state !== 'pending') {
+            throw new AtomicTransactionError('Transaction is not in a pending state.');
         }
-        this.operations.push(operation);
-        this.rollbackOperations.unshift(rollback);
+        this.operations.push({ name, operation, rollback });
     }
 
-    /**
-     * Commit all operations in the transaction
-     */
     async commit() {
-        if (this.committed || this.rolledBack) {
-            throw new Error('Transaction already completed');
+        if (this.state !== 'pending') {
+            throw new AtomicTransactionError(`Cannot commit transaction in state: ${this.state}`);
         }
 
-        try {
-            for (const operation of this.operations) {
-                await operation();
+        this.state = 'committing';
+        debug(`[TX:${this.id}] Committing transaction...`);
+        const executedOperations = [];
+
+        for (const op of this.operations) {
+            try {
+                debug(`[TX:${this.id}] Executing operation: ${op.name}`);
+                await op.operation();
+                executedOperations.unshift(op); // Add to front for correct rollback order
+            } catch (error) {
+                debug(`[TX:${this.id}] Error during commit of '${op.name}':`, error);
+                await this.rollback(executedOperations);
+                throw new AtomicTransactionError(`Commit failed at operation '${op.name}'`, error);
             }
-            this.committed = true;
-            this.emit('committed');
-        } catch (error) {
-            await this.rollback();
-            throw error;
         }
+
+        this.state = 'committed';
+        this.emit('committed');
+        debug(`[TX:${this.id}] Transaction committed successfully.`);
     }
 
-    /**
-     * Rollback all operations in the transaction
-     */
-    async rollback() {
-        if (this.committed || this.rolledBack) {
-            throw new Error('Transaction already completed');
+    async rollback(opsToRollback) {
+        if (this.state === 'rolled_back' || this.state === 'committed') {
+            return;
         }
 
-        try {
-            for (const rollback of this.rollbackOperations) {
-                await rollback();
+        this.state = 'rolling_back';
+        debug(`[TX:${this.id}] Rolling back transaction...`);
+        const rollbackErrors = [];
+
+        for (const op of opsToRollback) {
+            try {
+                if (op.rollback) {
+                    debug(`[TX:${this.id}] Executing rollback for: ${op.name}`);
+                    await op.rollback();
+                }
+            } catch (error) {
+                debug(`[TX:${this.id}] Error during rollback of '${op.name}':`, error);
+                rollbackErrors.push({ name: op.name, error });
             }
-        } finally {
-            this.rolledBack = true;
-            this.emit('rolledBack');
+        }
+
+        this.state = 'rolled_back';
+        this.emit('rolledBack', { errors: rollbackErrors });
+        debug(`[TX:${this.id}] Transaction rolled back.`);
+
+        if (rollbackErrors.length > 0) {
+            throw new AtomicTransactionError('Rollback completed with errors.', null, { rollbackErrors });
         }
     }
 }
@@ -67,155 +87,125 @@ class AtomicSyncService {
     constructor(options = {}) {
         this.options = {
             maxRetries: 3,
-            retryDelay: 1000,
+            retryDelay: 100, // Initial delay in ms
+            maxRetryDelay: 2000, // Max delay
             ...options
         };
         this.transactions = new Map();
     }
 
-    /**
-     * Create a new transaction
-     * @returns {AtomicTransaction} New transaction instance
-     */
     createTransaction() {
-        const transaction = new AtomicTransaction();
-        const id = crypto.randomBytes(16).toString('hex');
+        const id = crypto.randomBytes(8).toString('hex');
+        const transaction = new AtomicTransaction(id);
         this.transactions.set(id, transaction);
-        
-        // Clean up transaction after completion
-        transaction.once('committed', () => this.transactions.delete(id));
-        transaction.once('rolledBack', () => this.transactions.delete(id));
-        
+
+        const cleanup = () => this.transactions.delete(id);
+        transaction.once('committed', cleanup);
+        transaction.once('rolledBack', cleanup);
+
+        debug(`Created new transaction: ${id}`);
         return transaction;
     }
 
     /**
-     * Execute a sync operation with retries
-     * @param {Function} operation - The sync operation to execute
-     * @param {Object} context - Operation context for logging
+     * Execute an operation with exponential backoff and jitter.
      */
-    async executeWithRetry(operation, context) {
+    async executeWithRetry(operation, context = {}) {
         let lastError;
-        
-        for (let attempt = 1; attempt <= this.options.maxRetries; attempt++) {
+
+        for (let attempt = 0; attempt < this.options.maxRetries; attempt++) {
             try {
                 return await operation();
             } catch (error) {
                 lastError = error;
-                if (attempt < this.options.maxRetries) {
-                    await this.delay(this.options.retryDelay * attempt);
+                debug(`Attempt ${attempt + 1} failed for ${context.name || 'operation'}:`, error);
+
+                if (attempt < this.options.maxRetries - 1) {
+                    const delay = Math.min(
+                        this.options.retryDelay * Math.pow(2, attempt),
+                        this.options.maxRetryDelay
+                    );
+                    const jitter = delay * 0.2 * Math.random();
+                    const waitTime = delay + jitter;
+                    
+                    debug(`Retrying in ${waitTime.toFixed(0)}ms...`);
+                    await new Promise(resolve => setTimeout(resolve, waitTime));
                 }
             }
         }
-        
+
         throw new Error(`Sync operation failed after ${this.options.maxRetries} attempts: ${lastError.message}`);
     }
 
     /**
-     * Delay execution
-     * @param {number} ms - Milliseconds to delay
+     * A generic, configurable sync process.
      */
-    async delay(ms) {
-        return new Promise(resolve => setTimeout(resolve, ms));
-    }
-
-    /**
-     * Sync data atomically between local and remote
-     * @param {Object} localData - Local data to sync
-     * @param {Object} remoteData - Remote data to sync
-     */
-    async syncData(localData, remoteData) {
+    async performSync({
+        localDataProvider,
+        remoteDataProvider,
+        mergeStrategy,
+        localSave,
+        remoteSave,
+        actorContext
+    }) {
         const transaction = this.createTransaction();
         
         try {
-            // Prepare data validation
+            const localData = await localDataProvider();
+            const remoteData = await remoteDataProvider();
             const localHash = this.calculateHash(localData);
-            const remoteHash = this.calculateHash(remoteData);
-            
-            // Add validation operation
+
             transaction.addOperation(
+                'validate-local-data-consistency',
                 async () => {
-                    if (this.calculateHash(localData) !== localHash) {
-                        throw new Error('Local data changed during sync');
+                    const currentLocalData = await localDataProvider();
+                    if (this.calculateHash(currentLocalData) !== localHash) {
+                        throw new Error('Local data changed during sync operation.');
                     }
                 },
-                async () => {} // No rollback needed for validation
+                () => {} // No rollback needed for validation
             );
-            
-            // Add merge operation
-            const mergedData = await this.mergeData(localData, remoteData);
+
+            const { mergedData, conflicts } = await mergeStrategy(localData, remoteData);
+
+            if (conflicts.length > 0 && this.auditLog) {
+                this.auditLog.log({
+                    action: 'SYNC_CONFLICT',
+                    actorId: actorContext.id,
+                    actorType: actorContext.type,
+                    metadata: { conflicts },
+                    severity: 'warning',
+                });
+            }
+
             transaction.addOperation(
-                async () => {
-                    await this.saveData(mergedData);
-                },
-                async () => {
-                    await this.saveData(localData); // Restore original data
-                }
+                'save-merged-data-locally',
+                () => localSave(mergedData),
+                () => localSave(localData) // Rollback by saving original local data
             );
-            
-            // Add remote sync operation
+
             transaction.addOperation(
-                async () => {
-                    await this.pushToRemote(mergedData);
-                },
-                async () => {
-                    await this.pushToRemote(remoteData); // Restore remote data
-                }
+                'save-merged-data-remotely',
+                () => remoteSave(mergedData),
+                () => remoteSave(remoteData) // Rollback by saving original remote data
             );
-            
-            // Commit transaction
+
             await transaction.commit();
-            return mergedData;
-            
+            return { success: true, data: mergedData };
+
         } catch (error) {
-            await transaction.rollback();
+            debug(`Sync failed, transaction ${transaction.id} was rolled back:`, error);
+            // The transaction already attempted a rollback on failure.
+            // We re-throw the commit failure error.
             throw error;
         }
     }
 
-    /**
-     * Calculate hash of data for integrity checks
-     * @param {Object} data - Data to hash
-     * @returns {string} Hash of data
-     */
     calculateHash(data) {
+        if (data == null) return '';
         const hash = crypto.createHash('sha256');
         hash.update(JSON.stringify(data));
         return hash.digest('hex');
-    }
-
-    /**
-     * Merge local and remote data
-     * @param {Object} localData - Local data
-     * @param {Object} remoteData - Remote data
-     * @returns {Object} Merged data
-     */
-    async mergeData(localData, remoteData) {
-        // Implement your merge strategy here
-        // This is a simple example - replace with your actual merge logic
-        return {
-            ...remoteData,
-            ...localData,
-            lastSync: new Date().toISOString()
-        };
-    }
-
-    /**
-     * Save data to local storage
-     * @param {Object} data - Data to save
-     */
-    async saveData(data) {
-        // Implement your save logic here
-        // This is where you would save to your local database
-    }
-
-    /**
-     * Push data to remote storage
-     * @param {Object} data - Data to push
-     */
-    async pushToRemote(data) {
-        // Implement your remote sync logic here
-        // This is where you would push to your remote database
     }
 }
 

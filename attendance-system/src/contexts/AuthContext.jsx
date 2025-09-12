@@ -1,5 +1,9 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useReducer } from 'react';
+import debug from 'debug';
 import { enhancedApi } from '../api/enhancedApi';
+import useLocalStorage from '../hooks/useLocalStorage';
+
+const log = debug('app:contexts:AuthContext');
 
 const AuthContext = createContext();
 
@@ -11,113 +15,144 @@ const useAuth = () => {
   return context;
 };
 
-const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    // Check for stored user on initialization
-    const storedUser = localStorage.getItem('user');
-    return storedUser ? JSON.parse(storedUser) : null;
-  });
-  const [isLoading, setIsLoading] = useState(false);
-  const [isInitialized, setIsInitialized] = useState(false);
+const actionTypes = {
+  LOGIN_START: 'LOGIN_START',
+  LOGIN_SUCCESS: 'LOGIN_SUCCESS',
+  LOGIN_FAILURE: 'LOGIN_FAILURE',
+  LOGOUT: 'LOGOUT',
+  SET_INITIALIZED: 'SET_INITIALIZED',
+  SET_BACKEND_STATUS: 'SET_BACKEND_STATUS',
+};
 
-  // Initialize API on mount
+const initialState = {
+  user: null,
+  isLoading: false,
+  isInitialized: false,
+  isBackendAvailable: true,
+  error: null,
+};
+
+const authReducer = (state, action) => {
+  log('Dispatching action: %s', action.type);
+  switch (action.type) {
+    case actionTypes.LOGIN_START:
+      return { ...state, isLoading: true, error: null };
+    case actionTypes.LOGIN_SUCCESS:
+      return { ...state, isLoading: false, user: action.payload };
+    case actionTypes.LOGIN_FAILURE:
+      return { ...state, isLoading: false, error: action.payload };
+    case actionTypes.LOGOUT:
+      return { ...state, user: null };
+    case actionTypes.SET_INITIALIZED:
+      return { ...state, isInitialized: true };
+    case actionTypes.SET_BACKEND_STATUS:
+      return { ...state, isBackendAvailable: action.payload };
+    default:
+      return state;
+  }
+};
+
+const AuthProvider = ({ children }) => {
+  const [storedUser, setStoredUser] = useLocalStorage('user', null);
+  const [state, dispatch] = useReducer(authReducer, {
+    ...initialState,
+    user: storedUser,
+  });
+
   useEffect(() => {
-    const initializeApi = async () => {
+    const initialize = async () => {
       try {
+        log('Initializing API...');
         await enhancedApi.initialize({
-          schoolId: user?.schoolId || 'default-school',
+          schoolId: state.user?.schoolId || 'default-school',
           passphrase: 'default-secure-passphrase',
           migrateFromInMemory: !localStorage.getItem('api_initialized')
         });
-        
-        // Mark as initialized
         localStorage.setItem('api_initialized', 'true');
-        setIsInitialized(true);
-        
-        // Start health checking for backend
+        log('API initialized successfully.');
+
+        enhancedApi.onBackendStatusChange((isAvailable) => {
+          log('Backend status changed: %s', isAvailable);
+          dispatch({ type: actionTypes.SET_BACKEND_STATUS, payload: isAvailable });
+        });
         enhancedApi.startHealthChecking();
-        
+        log('Health checking started.');
+
       } catch (error) {
-        console.error('Failed to initialize API:', error);
-        setIsInitialized(true); // Still set to true to allow app to function
+        log('Failed to initialize API: %o', error);
+      } finally {
+        dispatch({ type: actionTypes.SET_INITIALIZED });
       }
     };
 
-    initializeApi();
-  }, [user?.schoolId]);
+    initialize();
+
+    return () => {
+      enhancedApi.stopHealthChecking();
+      log('Health checking stopped.');
+    };
+  }, [state.user?.schoolId]);
 
   const login = async ({ email, password }) => {
-    setIsLoading(true);
+    dispatch({ type: actionTypes.LOGIN_START });
     try {
+      log('Attempting login for user: %s', email);
       const result = await enhancedApi.login(email, password);
       
-      let userData;
-      if (result.success) {
-        userData = result.user;
-      } else {
-        userData = result; // Legacy format
-      }
-      
-      // Ensure user has required fields
-      userData = {
+      const userData = result.success ? result.user : result; // Handle legacy format
+      const user = {
         ...userData,
         schoolId: userData.schoolId || 'default-school',
         token: result.token || null
       };
-      
-      setUser(userData);
-      
-      // Persist user to localStorage
-      localStorage.setItem('user', JSON.stringify(userData));
-      
-      // Update backend API auth
-      if (enhancedApi.backendApi && userData.token) {
-        enhancedApi.backendApi.setAuth(userData.token, userData.schoolId);
+
+      log('Login successful for user: %o', user);
+      setStoredUser(user);
+      dispatch({ type: actionTypes.LOGIN_SUCCESS, payload: user });
+
+      if (enhancedApi.backendApi && user.token) {
+        enhancedApi.backendApi.setAuth(user.token, user.schoolId);
       }
       
-      return { success: true, user: userData };
+      return { success: true, user };
     } catch (error) {
+      log('Login failed: %o', error);
+      dispatch({ type: actionTypes.LOGIN_FAILURE, payload: error.message });
       return { success: false, error: error.message || 'Login failed' };
-    } finally {
-      setIsLoading(false);
     }
   };
 
   const logout = async () => {
+    log('Logging out user.');
     try {
       await enhancedApi.logout();
     } catch (error) {
-      console.warn('Logout API call failed:', error);
+      log('Logout API call failed, proceeding with client-side logout: %o', error);
     }
     
-    setUser(null);
-    localStorage.removeItem('user');
+    setStoredUser(null);
+    dispatch({ type: actionTypes.LOGOUT });
     
-    // Clear backend API auth
     if (enhancedApi.backendApi) {
       enhancedApi.backendApi.clearAuth();
     }
+    log('User logged out.');
   };
 
-  const isAuthenticated = !!user;
-  const isHeadteacher = user?.role === 'headteacher';
-  const isTeacher = user?.role === 'teacher';
+  const value = {
+    user: state.user,
+    isLoading: state.isLoading,
+    isInitialized: state.isInitialized,
+    isBackendAvailable: state.isBackendAvailable,
+    error: state.error,
+    isAuthenticated: !!state.user,
+    isHeadteacher: state.user?.role === 'headteacher',
+    isTeacher: state.user?.role === 'teacher',
+    login,
+    logout,
+  };
 
-  return (
-    <AuthContext.Provider value={{
-      user,
-      login,
-      logout,
-      isAuthenticated,
-      isHeadteacher,
-      isTeacher,
-      isLoading,
-      isInitialized,
-      isBackendAvailable: enhancedApi.isBackendAvailable()
-    }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export { useAuth, AuthProvider };

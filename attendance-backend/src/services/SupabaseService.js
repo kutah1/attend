@@ -1,13 +1,26 @@
 const { createClient } = require('@supabase/supabase-js');
 const config = require('../config');
+const debug = require('debug')('attendance:supabase-service');
+
+class SupabaseError extends Error {
+    constructor(message, details = {}) {
+        super(message);
+        this.name = 'SupabaseError';
+        this.details = details;
+    }
+}
 
 /**
- * Supabase client wrapper with authentication helpers
- * Handles both service role and user authentication contexts
+ * Supabase client wrapper with robust error handling and clear context separation.
+ * Handles both service role (admin) and user (RLS-enforced) operations.
  */
 class SupabaseService {
   constructor() {
-    // Service role client for admin operations
+    if (!config.supabase.url || !config.supabase.serviceRoleKey || !config.supabase.anonKey) {
+        throw new SupabaseError('Supabase URL and keys are not configured.');
+    }
+
+    // Service role client for admin operations (bypasses RLS)
     this.adminClient = createClient(
       config.supabase.url,
       config.supabase.serviceRoleKey,
@@ -18,25 +31,19 @@ class SupabaseService {
         }
       }
     );
-
-    // Anon client for user operations
-    this.anonClient = createClient(
-      config.supabase.url,
-      config.supabase.anonKey
-    );
-    
-    this.currentUserClient = null;
+    debug('Supabase admin client initialized.');
   }
 
   /**
-   * Set user session for RLS-enabled operations
+   * Creates a new Supabase client for a specific user, enforcing RLS.
+   * @param {string} accessToken - The user's JWT access token.
+   * @returns {import('@supabase/supabase-js').SupabaseClient}
    */
-  setUserSession(accessToken) {
+  getClientForUser(accessToken) {
     if (!accessToken) {
-      throw new Error('Access token is required for user operations');
+      throw new SupabaseError('Access token is required to create a user-specific client.');
     }
-
-    this.currentUserClient = createClient(
+    return createClient(
       config.supabase.url,
       config.supabase.anonKey,
       {
@@ -50,71 +57,34 @@ class SupabaseService {
   }
 
   /**
-   * Get client for user operations (with RLS)
-   */
-  getUserClient() {
-    if (!this.currentUserClient) {
-      throw new Error('No user session set. Call setUserSession() first.');
-    }
-    return this.currentUserClient;
-  }
-
-  /**
-   * Get admin client (bypasses RLS)
+   * Get the admin client for operations that need to bypass RLS.
+   * @returns {import('@supabase/supabase-js').SupabaseClient}
    */
   getAdminClient() {
     return this.adminClient;
   }
 
   /**
-   * Extract school_id from JWT token
+   * A generic wrapper for handling Supabase query errors.
+   * @param {Promise} query - The Supabase query promise.
+   * @param {string} context - A description of the operation for error logging.
+   * @returns {Promise<any>}
+   * @private
    */
-  async getSchoolIdFromToken(accessToken) {
-    try {
-      const payload = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64').toString());
-      return payload.app_metadata?.school_id || null;
-    } catch (error) {
-      console.error('Error extracting school_id from token:', error.message);
-      return null;
-    }
-  }
-
-  /**
-   * Verify school has access (admin operation)
-   */
-  async verifySchoolAccess(schoolId) {
-    const { data, error } = await this.adminClient
-      .rpc('school_has_access', { school_uuid: schoolId });
-    
+  async _handleQuery(query, context) {
+    const { data, error } = await query;
     if (error) {
-      throw new Error(`Error checking school access: ${error.message}`);
+      debug(`Supabase error in ${context}:`, error);
+      throw new SupabaseError(`Failed to ${context}: ${error.message}`, { code: error.code, details: error.details });
     }
-    
     return data;
   }
 
   /**
-   * Get school information
-   */
-  async getSchool(schoolId) {
-    const { data, error } = await this.adminClient
-      .from('schools')
-      .select('*')
-      .eq('school_id', schoolId)
-      .single();
-    
-    if (error) {
-      throw new Error(`Error fetching school: ${error.message}`);
-    }
-    
-    return data;
-  }
-
-  /**
-   * Create new school (admin operation)
+   * Create a new school (admin operation).
    */
   async createSchool(schoolData) {
-    const { data, error } = await this.adminClient
+    const query = this.adminClient
       .from('schools')
       .insert([{
         school_name: schoolData.name,
@@ -124,170 +94,83 @@ class SupabaseService {
       }])
       .select()
       .single();
-    
-    if (error) {
-      throw new Error(`Error creating school: ${error.message}`);
-    }
-    
-    return data;
+    return this._handleQuery(query, 'create school');
   }
 
   /**
-   * Update school status (admin operation)
+   * Update school status (admin operation).
    */
   async updateSchoolStatus(schoolId, updates) {
-    const { data, error } = await this.adminClient
+    const query = this.adminClient
       .from('schools')
       .update(updates)
       .eq('school_id', schoolId)
       .select()
       .single();
-    
-    if (error) {
-      throw new Error(`Error updating school: ${error.message}`);
-    }
-    
-    return data;
+    return this._handleQuery(query, `update school ${schoolId}`);
   }
 
   /**
-   * Upsert students (user operation with RLS)
+   * Upsert students for a given user session (RLS enforced).
    */
-  async upsertStudents(students) {
-    const userClient = this.getUserClient();
-    
-    const { data, error } = await userClient
+  async upsertStudents(accessToken, students) {
+    const userClient = this.getClientForUser(accessToken);
+    const query = userClient
       .from('students_cloud')
-      .upsert(students, {
-        onConflict: 'school_id,student_token',
-        ignoreDuplicates: false
-      })
+      .upsert(students, { onConflict: 'school_id,student_token' })
       .select();
-    
-    if (error) {
-      throw new Error(`Error upserting students: ${error.message}`);
-    }
-    
-    return data;
+    return this._handleQuery(query, 'upsert students');
   }
 
   /**
-   * Insert attendance records (user operation with RLS)
+   * Insert attendance records for a given user session (RLS enforced).
    */
-  async insertAttendanceRecords(attendanceRecords) {
-    const userClient = this.getUserClient();
-    
-    const { data, error } = await userClient
+  async insertAttendanceRecords(accessToken, attendanceRecords) {
+    const userClient = this.getClientForUser(accessToken);
+    const query = userClient
       .from('attendance_cloud')
       .insert(attendanceRecords)
       .select();
-    
-    if (error) {
-      throw new Error(`Error inserting attendance: ${error.message}`);
-    }
-    
-    return data;
+    return this._handleQuery(query, 'insert attendance records');
   }
 
   /**
-   * Get usage statistics for a school
+   * Get usage statistics for a specific school (admin operation).
    */
   async getSchoolUsage(schoolId) {
-    const { data, error } = await this.adminClient
+    const query = this.adminClient
       .from('school_usage_summary')
       .select('*')
       .eq('school_id', schoolId)
       .single();
-    
-    if (error) {
-      throw new Error(`Error fetching school usage: ${error.message}`);
-    }
-    
-    return data;
+    return this._handleQuery(query, `get usage for school ${schoolId}`);
   }
 
   /**
-   * Get all schools with usage stats (admin operation)
+   * Create an admin user for a school (service role operation).
    */
-  async getAllSchoolsUsage() {
-    const { data, error } = await this.adminClient
-      .from('school_usage_summary')
-      .select('*')
-      .order('created_at', { ascending: false });
-    
-    if (error) {
-      throw new Error(`Error fetching schools usage: ${error.message}`);
-    }
-    
-    return data;
-  }
-
-  /**
-   * Test connection and RLS enforcement
-   */
-  async testConnection(accessToken = null) {
-    try {
-      // Test admin connection
-      const { data: adminTest, error: adminError } = await this.adminClient
-        .from('schools')
-        .select('count')
-        .limit(1);
-      
-      if (adminError) {
-        throw new Error(`Admin connection failed: ${adminError.message}`);
-      }
-
-      const result = {
-        admin: { status: 'connected', count: adminTest?.length || 0 },
-        user: { status: 'not_tested' }
-      };
-
-      // Test user connection if token provided
-      if (accessToken) {
-        this.setUserSession(accessToken);
-        const userClient = this.getUserClient();
-        
-        const { data: userTest, error: userError } = await userClient
-          .from('students_cloud')
-          .select('count')
-          .limit(1);
-        
-        if (userError) {
-          result.user = { status: 'error', error: userError.message };
-        } else {
-          result.user = { status: 'connected', count: userTest?.length || 0 };
-        }
-      }
-
-      return result;
-    } catch (error) {
-      throw new Error(`Connection test failed: ${error.message}`);
-    }
-  }
-
-  /**
-   * Create admin user (service role operation)
-   */
-  async createAdminUser(email, password, schoolId) {
+  async createAdminUser(email, password, schoolId, metadata = {}) {
     const { data, error } = await this.adminClient.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
       app_metadata: { 
         school_id: schoolId,
-        role: 'admin'
+        role: 'admin',
+        ...metadata
       }
     });
     
     if (error) {
-      throw new Error(`Error creating admin user: ${error.message}`);
+      debug('Error creating admin user:', error);
+      throw new SupabaseError(`Error creating admin user: ${error.message}`, { code: error.code });
     }
     
     return data;
   }
 
   /**
-   * Update user metadata
+   * Update a user's metadata (service role operation).
    */
   async updateUserMetadata(userId, metadata) {
     const { data, error } = await this.adminClient.auth.admin.updateUserById(
@@ -296,7 +179,8 @@ class SupabaseService {
     );
     
     if (error) {
-      throw new Error(`Error updating user metadata: ${error.message}`);
+      debug(`Error updating metadata for user ${userId}:`, error);
+      throw new SupabaseError(`Error updating user metadata: ${error.message}`, { code: error.code });
     }
     
     return data;

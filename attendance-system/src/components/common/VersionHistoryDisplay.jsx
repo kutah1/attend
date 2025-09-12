@@ -9,10 +9,12 @@ import {
   ListItemText,
   Typography,
   Tooltip,
-  Box
+  Box,
+  CircularProgress
 } from '@mui/material';
 import HistoryIcon from '@mui/icons-material/History';
 import { format } from 'date-fns';
+import { useApi } from '../../hooks/useApi';
 
 /**
  * Component to display version history for any entity
@@ -21,34 +23,17 @@ import { format } from 'date-fns';
 const VersionHistoryDisplay = ({ 
   entityType,
   entityId,
-  onFetchHistory,
   buttonSize = 'medium',
   placement = 'end'
 }) => {
   const [open, setOpen] = useState(false);
-  const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-
-  const fetchHistory = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await onFetchHistory(entityId);
-      setHistory(response.data || []);
-    } catch (err) {
-      setError(err.message);
-      console.error('Failed to fetch version history:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { data: history, isLoading, error, call: fetchHistory } = useApi('getVersionHistory');
 
   useEffect(() => {
-    if (open) {
-      fetchHistory();
+    if (open && entityId) {
+      fetchHistory({ entityType, entityId });
     }
-  }, [open, entityId]);
+  }, [open, entityId, entityType, fetchHistory]);
 
   const handleOpen = () => {
     setOpen(true);
@@ -97,6 +82,7 @@ const VersionHistoryDisplay = ({
         onClick={handleOpen}
         size={buttonSize}
         color="primary"
+        disabled={!entityId}
       >
         <HistoryIcon />
       </IconButton>
@@ -120,14 +106,16 @@ const VersionHistoryDisplay = ({
         fullWidth
       >
         <DialogTitle>
-          Version History
+          Version History for {entityType}
         </DialogTitle>
         <DialogContent>
-          {loading ? (
-            <Typography>Loading history...</Typography>
+          {isLoading ? (
+            <Box display="flex" justifyContent="center" my={2}>
+              <CircularProgress />
+            </Box>
           ) : error ? (
             <Typography color="error">{error}</Typography>
-          ) : history.length === 0 ? (
+          ) : !history || history.length === 0 ? (
             <Typography>No version history available</Typography>
           ) : (
             <List>

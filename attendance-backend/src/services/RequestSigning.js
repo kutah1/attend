@@ -1,12 +1,22 @@
 const crypto = require('crypto');
+const canonicalJson = require('json-stable-stringify');
+const debug = require('debug')('attendance:request-signing');
+
+class RequestSigningError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'RequestSigningError';
+        this.code = code;
+    }
+}
 
 /**
  * Request Signing Service
- * Implements HMAC request signing for secure API communication
+ * Implements HMAC request signing for secure API communication.
  */
 class RequestSigning {
   /**
-   * Create canonical request string
+   * Create a canonical representation of the request for consistent signing.
    */
   createCanonicalRequest(method, path, timestamp, body = '') {
     const components = [
@@ -15,11 +25,10 @@ class RequestSigning {
       timestamp
     ];
 
-    if (body) {
-      const bodyHash = crypto
-        .createHash('sha256')
-        .update(typeof body === 'string' ? body : JSON.stringify(body))
-        .digest('hex');
+    if (body && Object.keys(body).length > 0) {
+      // Use a canonical stringify to ensure consistent key order
+      const bodyString = canonicalJson(body);
+      const bodyHash = crypto.createHash('sha256').update(bodyString).digest('hex');
       components.push(bodyHash);
     }
 
@@ -27,7 +36,7 @@ class RequestSigning {
   }
 
   /**
-   * Sign request using HMAC-SHA256
+   * Sign a request using HMAC-SHA256.
    */
   sign(apiKey, apiSecret, method, path, body = '') {
     const timestamp = new Date().toISOString();
@@ -50,19 +59,21 @@ class RequestSigning {
   }
 
   /**
-   * Verify request signature
+   * Verify a request signature, protecting against replay attacks.
    */
   verify(apiSecret, method, path, timestamp, signature, body = '') {
     // Prevent replay attacks - reject requests older than 5 minutes
     const requestTime = new Date(timestamp).getTime();
+    if (isNaN(requestTime)) {
+        throw new RequestSigningError('Invalid timestamp format.', 'INVALID_TIMESTAMP');
+    }
+    
     const now = Date.now();
     const fiveMinutes = 5 * 60 * 1000;
 
     if (Math.abs(now - requestTime) > fiveMinutes) {
-      return {
-        isValid: false,
-        reason: 'TIMESTAMP_EXPIRED'
-      };
+      debug(`Timestamp expired. Request time: ${timestamp}, Current time: ${new Date(now).toISOString()}`);
+      throw new RequestSigningError('Request timestamp is too old or too far in the future.', 'TIMESTAMP_EXPIRED');
     }
 
     const canonicalRequest = this.createCanonicalRequest(method, path, timestamp, body);
@@ -71,17 +82,18 @@ class RequestSigning {
       .update(canonicalRequest)
       .digest('hex');
 
-    return {
-      isValid: crypto.timingSafeEqual(
-        Buffer.from(signature),
-        Buffer.from(expectedSignature)
-      ),
-      reason: 'SIGNATURE_MISMATCH'
-    };
+    const signatureBuffer = Buffer.from(signature);
+    const expectedSignatureBuffer = Buffer.from(expectedSignature);
+
+    if (signatureBuffer.length !== expectedSignatureBuffer.length || !crypto.timingSafeEqual(signatureBuffer, expectedSignatureBuffer)) {
+        throw new RequestSigningError('Invalid request signature.', 'SIGNATURE_MISMATCH');
+    }
+
+    return true;
   }
 
   /**
-   * Express middleware for verifying signed requests
+   * Express middleware for verifying signed requests.
    */
   verifySignature(apiKeyService) {
     return async (req, res, next) => {
@@ -92,23 +104,19 @@ class RequestSigning {
 
         if (!apiKey || !timestamp || !signature) {
           return res.status(401).json({
-            error: 'Missing required signing headers',
+            error: 'Missing required signing headers (X-Api-Key, X-Timestamp, X-Signature).',
             code: 'MISSING_SIGNATURE_HEADERS'
           });
         }
 
-        // Get API key details
-        const keyValidation = await apiKeyService.validateApiKey(apiKey);
-        if (!keyValidation.isValid) {
-          return res.status(401).json({
-            error: 'Invalid API key',
-            code: keyValidation.reason
-          });
+        const keyDetails = await apiKeyService.getApiKeyDetails(apiKey);
+        if (!keyDetails || !keyDetails.secret) {
+          return res.status(401).json({ error: 'Invalid or inactive API key.', code: 'INVALID_API_KEY' });
         }
 
-        // Verify signature
-        const verification = this.verify(
-          keyValidation.secret,
+        // The verify method will throw an error on failure
+        this.verify(
+          keyDetails.secret,
           req.method,
           req.path,
           timestamp,
@@ -116,53 +124,22 @@ class RequestSigning {
           req.body
         );
 
-        if (!verification.isValid) {
-          return res.status(401).json({
-            error: 'Invalid request signature',
-            code: verification.reason
-          });
-        }
-
-        // Add API key info to request
-        req.apiKey = {
-          id: keyValidation.keyId,
-          schoolId: keyValidation.schoolId
+        // Attach API key info to the request for downstream use
+        req.apiKeyInfo = {
+          id: keyDetails.id,
+          schoolId: keyDetails.schoolId
         };
 
         next();
 
       } catch (error) {
+        if (error instanceof RequestSigningError) {
+            return res.status(401).json({ error: error.message, code: error.code });
+        }
+        debug('Unexpected error during signature verification:', error);
         next(error);
       }
     };
-  }
-
-  /**
-   * Client helper to sign API requests
-   */
-  static signRequest(apiKey, apiSecret, method, path, body = null) {
-    const signer = new RequestSigning();
-    return signer.sign(apiKey, apiSecret, method, path, body);
-  }
-
-  /**
-   * Generate example curl command with signing
-   */
-  static generateCurlExample(apiKey, apiSecret, method, path, body = null) {
-    const { headers } = RequestSigning.signRequest(apiKey, apiSecret, method, path, body);
-    
-    let curl = `curl -X ${method.toUpperCase()} \\
-  -H 'X-Api-Key: ${headers['X-Api-Key']}' \\
-  -H 'X-Timestamp: ${headers['X-Timestamp']}' \\
-  -H 'X-Signature: ${headers['X-Signature']}'`;
-
-    if (body) {
-      curl += ` \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(body)}'`;
-    }
-
-    curl += ` \\\n  'https://api.example.com${path}'`;
-
-    return curl;
   }
 }
 

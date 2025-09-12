@@ -1,84 +1,62 @@
-import React, { useState, useEffect } from 'react'
-import { useNavigate, Navigate } from 'react-router-dom'
-import { useAuth } from '../contexts/AuthContext'
+import React, { useState } from 'react';
+import { useNavigate, Navigate } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
 
 const Login = () => {
-  const navigate = useNavigate()
-  const { login, isAuthenticated, user, isLoading: authLoading } = useAuth()
+  const navigate = useNavigate();
+  const { login, isAuthenticated, user, isLoading, error: authError } = useAuth();
   const [formData, setFormData] = useState({
     email: '',
     password: ''
-  })
-  const [error, setError] = useState('')
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  });
+  const [formError, setFormError] = useState('');
 
   // Redirect if already authenticated
   if (isAuthenticated) {
-    if (user?.role === 'headteacher') {
-      return <Navigate to="/headteacher" replace />
-    } else if (user?.role === 'teacher') {
-      return <Navigate to="/teacher" replace />
-    } else {
-      return <Navigate to="/dashboard" replace />
-    }
+    const destination = user?.role === 'headteacher' ? '/headteacher' : user?.role === 'teacher' ? '/teacher' : '/dashboard';
+    return <Navigate to={destination} replace />;
   }
 
   const handleInputChange = (e) => {
-    const { name, value } = e.target
-    setFormData(prev => ({ ...prev, [name]: value }))
-    if (error) setError('') // Clear error when user types
-  }
+    const { name, value } = e.target;
+    setFormData(prev => ({ ...prev, [name]: value }));
+    if (formError) setFormError(''); // Clear form-specific error when user types
+  };
+
+  const validateForm = () => {
+    if (!formData.email || !formData.password) {
+      setFormError('Please fill in all fields');
+      return false;
+    }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(formData.email)) {
+      setFormError('Please enter a valid email address');
+      return false;
+    }
+    if (formData.password.length < 3) {
+      setFormError('Password must be at least 3 characters long');
+      return false;
+    }
+    setFormError('');
+    return true;
+  };
 
   const handleSubmit = async (e) => {
-    e.preventDefault()
-    setError('')
-    setIsSubmitting(true)
-
-    // Enhanced validation
-    if (!formData.email || !formData.password) {
-      setError('Please fill in all fields')
-      setIsSubmitting(false)
-      return
+    e.preventDefault();
+    if (!validateForm()) {
+      return;
     }
 
-    // Email format validation
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-    if (!emailRegex.test(formData.email)) {
-      setError('Please enter a valid email address')
-      setIsSubmitting(false)
-      return
+    const result = await login(formData);
+    
+    if (result && result.success) {
+      // The AuthProvider will cause a re-render, and the navigation
+      // at the top of the component will handle the redirect.
     }
+    // Errors are now handled by the `authError` from the context
+  };
 
-    // Password length validation
-    if (formData.password.length < 3) {
-      setError('Password must be at least 3 characters long')
-      setIsSubmitting(false)
-      return
-    }
-
-    // Use AuthContext for authentication
-    try {
-      const result = await login(formData)
-      
-      if (result.success) {
-        // Redirect based on user role with explicit routing
-        if (result.user.role === 'headteacher') {
-          navigate('/headteacher', { replace: true })
-        } else if (result.user.role === 'teacher') {
-          navigate('/teacher', { replace: true })
-        } else {
-          // Fallback to general dashboard
-          navigate('/dashboard', { replace: true })
-        }
-      } else {
-        setError(result.error || 'Invalid credentials')
-      }
-    } catch (err) {
-      setError('Login failed. Please try again.')
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
+  const displayError = formError || authError;
 
   return (
     <div className='text-center plus-jakarta-sans from-[#0F172A] via-[#0F172A] to-[#FF790C] bg-gradient-to-br flex min-h-screen justify-center p-10 h-full'>
@@ -108,10 +86,10 @@ const Login = () => {
             </div>
 
             <form onSubmit={handleSubmit}>
-              {error && (
+              {displayError && (
                 <div className='bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mt-4 flex items-center'>
                   <span className="mr-2">⚠️</span>
-                  {error}
+                  {displayError}
                 </div>
               )}
 
@@ -127,7 +105,7 @@ const Login = () => {
                   onChange={handleInputChange}
                   className='border border-gray-300 rounded-2xl p-3 w-full focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent'
                   placeholder='Enter your email'
-                  disabled={isSubmitting || authLoading}
+                  disabled={isLoading}
                   required
                 />
               </div>
@@ -144,17 +122,17 @@ const Login = () => {
                   onChange={handleInputChange}
                   className='border border-gray-300 rounded-2xl p-3 w-full focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent'
                   placeholder='Enter your password'
-                  disabled={isSubmitting || authLoading}
+                  disabled={isLoading}
                   required
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={isSubmitting || authLoading}
+                disabled={isLoading}
                 className='text-white bg-[#FF790C] hover:bg-[#e6760b] px-4 w-full rounded-2xl p-3 mt-6 font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center'
               >
-                {isSubmitting || authLoading ? (
+                {isLoading ? (
                   <>
                     <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
@@ -171,7 +149,5 @@ const Login = () => {
         </div>
       </div>
     </div>
-  )
-}
-
-export default Login
+  );
+};

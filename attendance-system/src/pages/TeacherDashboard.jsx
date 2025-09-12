@@ -1,85 +1,95 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { enhancedApi } from '../api/enhancedApi';
+import { useApi } from '../hooks/useApi';
 import { getTodayDateString } from '../utils/date';
+import { enhancedApi } from '../api/enhancedApi'; // Keep for combined call
 
 const TeacherDashboard = () => {
     const { user, logout } = useAuth();
-    const [students, setStudents] = useState([]);
-    const [classes, setClasses] = useState([]);
-    const [sessions, setSessions] = useState([]);
+    
+    // Local state for UI controls
     const [selectedClass, setSelectedClass] = useState('');
     const [selectedSession, setSelectedSession] = useState('');
     const [selectedDate, setSelectedDate] = useState(getTodayDateString());
-    const [error, setError] = useState('');
-    const [success, setSuccess] = useState('');
-    const [isLoading, setIsLoading] = useState(false);
+    const [localStudents, setLocalStudents] = useState([]);
+    
+    // API Hooks
+    const { data: classes = [], error: classesError, call: fetchClasses } = useApi('getClasses');
+    const { data: sessions = [], error: sessionsError, call: fetchSessions } = useApi('getSessions');
+    const { 
+        data: attendanceData, 
+        error: attendanceError, 
+        isLoading: attendanceIsLoading, 
+        call: fetchAttendanceAndStudents 
+    } = useApi();
+    
+    const { 
+        error: saveError, 
+        success: saveSuccess,
+        isLoading: isSaving,
+        call: saveAttendance 
+    } = useApi('upsertAttendance');
+
+    // Initial data loading for dropdowns
+    useEffect(() => {
+        if (user?.id) {
+            fetchClasses({ teacherId: user.id });
+        }
+        fetchSessions();
+    }, [user, fetchClasses, fetchSessions]);
+
+    // Set default selections once classes/sessions are loaded
+    useEffect(() => {
+        if (classes.length > 0 && !selectedClass) {
+            setSelectedClass(classes[0].id);
+        }
+    }, [classes, selectedClass]);
 
     useEffect(() => {
-        loadClasses();
-        loadSessions();
-    }, []);
-
-    useEffect(() => {
-        if (selectedClass && selectedSession) {
-            loadStudentsAndAttendance();
+        if (sessions.length > 0 && !selectedSession) {
+            setSelectedSession(sessions[0].id);
         }
-    }, [selectedClass, selectedSession, selectedDate]);
+    }, [sessions, selectedSession]);
 
-    const loadClasses = async () => {
-        try {
-            const result = await enhancedApi.getClasses({ teacherId: user?.id });
-            const classData = result.success ? result.data : result;
-            setClasses(Array.isArray(classData) ? classData : []);
-            if (classData.length > 0) {
-                setSelectedClass(classData[0].id);
-            }
-        } catch (err) {
-            setError('Failed to load classes');
-        }
-    };
-
-    const loadSessions = async () => {
-        try {
-            const result = await enhancedApi.getSessions();
-            const sessionData = result.success ? result.data : result;
-            setSessions(Array.isArray(sessionData) ? sessionData : []);
-            if (sessionData.length > 0) {
-                setSelectedSession(sessionData[0].id);
-            }
-        } catch (err) {
-            setError('Failed to load sessions');
-        }
-    };
-
+    // Combined fetch for students and their attendance records
     const loadStudentsAndAttendance = async () => {
         if (!selectedClass || !selectedSession) return;
-        
-        setIsLoading(true);
-        try {
-            const [studentData, attendanceData] = await Promise.all([
-                getStudents({ classId: selectedClass }),
-                getAttendance({ classId: selectedClass, date: selectedDate, session: selectedSession })
-            ]);
 
-            const attendanceMap = new Map(attendanceData.map(att => [att.studentId, att]));
+        // The 'call' function from useApi can execute any promise
+        await fetchAttendanceAndStudents(async () => {
+            const [studentRes, attendanceRes] = await Promise.all([
+                enhancedApi.getStudents({ classId: selectedClass }),
+                enhancedApi.getAttendance({ classId: selectedClass, date: selectedDate, session: selectedSession })
+            ]);
             
-            const mergedStudents = studentData.map(student => ({
+            // Assuming success, otherwise enhancedApi would throw
+            const studentData = studentRes.data;
+            const attendanceData = attendanceRes.data;
+
+            const attendanceMap = new Map(attendanceData.map(att => [att.student_id, att]));
+            
+            return studentData.map(student => ({
                 ...student,
                 status: attendanceMap.get(student.id)?.status || 'unmarked',
                 notes: attendanceMap.get(student.id)?.notes || ''
             }));
-
-            setStudents(mergedStudents);
-        } catch (err) {
-            setError('Failed to load student data');
-        } finally {
-            setIsLoading(false);
-        }
+        });
     };
+    
+    // Effect to trigger data loading when selections change
+    useEffect(() => {
+        loadStudentsAndAttendance();
+    }, [selectedClass, selectedSession, selectedDate]);
+
+    // Update local student state when data is fetched
+    useEffect(() => {
+        if (attendanceData) {
+            setLocalStudents(attendanceData);
+        }
+    }, [attendanceData]);
 
     const handleStatusChange = (studentId, status) => {
-        setStudents(prev => 
+        setLocalStudents(prev => 
             prev.map(student => 
                 student.id === studentId ? { ...student, status } : student
             )
@@ -87,7 +97,7 @@ const TeacherDashboard = () => {
     };
 
     const handleNotesChange = (studentId, notes) => {
-        setStudents(prev => 
+        setLocalStudents(prev => 
             prev.map(student => 
                 student.id === studentId ? { ...student, notes } : student
             )
@@ -95,30 +105,30 @@ const TeacherDashboard = () => {
     };
 
     const handleSaveAttendance = async () => {
-        const attendanceRecords = students
+        const attendanceRecords = localStudents
             .filter(student => student.status !== 'unmarked')
             .map(student => ({
-                studentId: student.id,
-                classId: selectedClass,
+                student_id: student.id,
+                class_id: selectedClass,
                 date: selectedDate,
-                session: selectedSession,
+                session_id: selectedSession,
                 status: student.status,
                 notes: student.notes
             }));
 
         if (attendanceRecords.length === 0) {
-            setError('No attendance data to save');
+            // Maybe set an error state here if desired
             return;
         }
-
-        try {
-            await upsertAttendance(attendanceRecords);
-            setSuccess('Attendance saved successfully!');
-            setTimeout(() => setSuccess(''), 3000);
-        } catch (err) {
-            setError('Failed to save attendance');
-        }
+        
+        await saveAttendance(attendanceRecords);
     };
+    
+    const combinedError = classesError || sessionsError || attendanceError || saveError;
+
+    const presentCount = useMemo(() => localStudents.filter(s => s.status === 'present').length, [localStudents]);
+    const absentCount = useMemo(() => localStudents.filter(s => s.status === 'absent').length, [localStudents]);
+    const lateCount = useMemo(() => localStudents.filter(s => s.status === 'late').length, [localStudents]);
 
     return (
         <div className="min-h-screen bg-gray-50">
@@ -142,21 +152,21 @@ const TeacherDashboard = () => {
 
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
                 {/* Error/Success Messages */}
-                {error && (
+                {combinedError && (
                     <div className="mb-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded flex items-center">
                         <span className="mr-2">⚠️</span>
-                        {error}
+                        {combinedError}
                     </div>
                 )}
-                {success && (
+                {saveSuccess && (
                     <div className="mb-4 bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded flex items-center">
                         <span className="mr-2">✅</span>
-                        {success}
+                        {saveSuccess}
                     </div>
                 )}
 
                 {/* Quick Stats */}
-                {selectedClass && students.length > 0 && (
+                {selectedClass && localStudents.length > 0 && (
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
                         <div className="bg-white overflow-hidden shadow rounded-lg">
                             <div className="p-5">
@@ -169,7 +179,7 @@ const TeacherDashboard = () => {
                                     <div className="ml-5 w-0 flex-1">
                                         <dl>
                                             <dt className="text-sm font-medium text-gray-500 truncate">Total Students</dt>
-                                            <dd className="text-lg font-medium text-gray-900">{students.length}</dd>
+                                            <dd className="text-lg font-medium text-gray-900">{localStudents.length}</dd>
                                         </dl>
                                     </div>
                                 </div>
@@ -187,7 +197,7 @@ const TeacherDashboard = () => {
                                         <dl>
                                             <dt className="text-sm font-medium text-gray-500 truncate">Present</dt>
                                             <dd className="text-lg font-medium text-gray-900">
-                                                {students.filter(s => s.status === 'present').length}
+                                                {presentCount}
                                             </dd>
                                         </dl>
                                     </div>
@@ -206,7 +216,7 @@ const TeacherDashboard = () => {
                                         <dl>
                                             <dt className="text-sm font-medium text-gray-500 truncate">Absent</dt>
                                             <dd className="text-lg font-medium text-gray-900">
-                                                {students.filter(s => s.status === 'absent').length}
+                                                {absentCount}
                                             </dd>
                                         </dl>
                                     </div>
@@ -225,7 +235,7 @@ const TeacherDashboard = () => {
                                         <dl>
                                             <dt className="text-sm font-medium text-gray-500 truncate">Late</dt>
                                             <dd className="text-lg font-medium text-gray-900">
-                                                {students.filter(s => s.status === 'late').length}
+                                                {lateCount}
                                             </dd>
                                         </dl>
                                     </div>
@@ -246,8 +256,9 @@ const TeacherDashboard = () => {
                                 value={selectedClass}
                                 onChange={(e) => setSelectedClass(e.target.value)}
                                 className="w-full border border-gray-300 rounded-md px-3 py-2"
+                                disabled={classes.length === 0}
                             >
-                                <option value="">Select a class</option>
+                                <option value="">{classes.length > 0 ? 'Select a class' : 'Loading...'}</option>
                                 {classes.map(cls => (
                                     <option key={cls.id} value={cls.id}>{cls.name}</option>
                                 ))}
@@ -272,11 +283,12 @@ const TeacherDashboard = () => {
                                 value={selectedSession}
                                 onChange={(e) => setSelectedSession(e.target.value)}
                                 className="w-full border border-gray-300 rounded-md px-3 py-2"
+                                disabled={sessions.length === 0}
                             >
-                                <option value="">Select a session</option>
+                                <option value="">{sessions.length > 0 ? 'Select a session' : 'Loading...'}</option>
                                 {sessions.map(session => (
                                     <option key={session.id} value={session.id}>
-                                        {session.name} ({session.timeRange})
+                                        {session.name} ({session.time_range})
                                     </option>
                                 ))}
                             </select>
@@ -284,20 +296,20 @@ const TeacherDashboard = () => {
                         <div className="flex items-end">
                             <button
                                 onClick={handleSaveAttendance}
-                                disabled={!selectedClass || !selectedDate || !selectedSession}
+                                disabled={!selectedClass || !selectedDate || !selectedSession || isSaving || attendanceIsLoading}
                                 className="w-full bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
                             >
-                                Save Attendance
+                                {isSaving ? 'Saving...' : 'Save Attendance'}
                             </button>
                         </div>
                     </div>
                     
                     {/* Bulk Actions */}
-                    {students.length > 0 && (
+                    {localStudents.length > 0 && (
                         <div className="mt-4 flex flex-wrap gap-3">
                             <button
                                 onClick={() => {
-                                    setStudents(prev => prev.map(s => ({ ...s, status: 'present' })));
+                                    setLocalStudents(prev => prev.map(s => ({ ...s, status: 'present' })));
                                 }}
                                 className="bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 text-sm font-medium"
                             >
@@ -305,7 +317,7 @@ const TeacherDashboard = () => {
                             </button>
                             <button
                                 onClick={() => {
-                                    setStudents(prev => prev.map(s => ({ ...s, status: 'absent' })));
+                                    setLocalStudents(prev => prev.map(s => ({ ...s, status: 'absent' })));
                                 }}
                                 className="bg-red-600 text-white px-4 py-2 rounded-md hover:bg-red-700 text-sm font-medium"
                             >
@@ -313,7 +325,7 @@ const TeacherDashboard = () => {
                             </button>
                             <button
                                 onClick={() => {
-                                    setStudents(prev => prev.map(s => ({ ...s, status: 'unmarked' })));
+                                    setLocalStudents(prev => prev.map(s => ({ ...s, status: 'unmarked' })));
                                 }}
                                 className="bg-gray-600 text-white px-4 py-2 rounded-md hover:bg-gray-700 text-sm font-medium"
                             >
@@ -340,21 +352,21 @@ const TeacherDashboard = () => {
                             </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-gray-200">
-                            {isLoading ? (
+                            {attendanceIsLoading ? (
                                 <tr>
                                     <td colSpan="3" className="px-6 py-4 text-center">
                                         Loading...
                                     </td>
                                 </tr>
-                            ) : students.length > 0 ? (
-                                students.map(student => (
+                            ) : localStudents.length > 0 ? (
+                                localStudents.map(student => (
                                     <tr key={student.id}>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="text-sm font-medium text-gray-900">
                                                 {student.name}
                                             </div>
                                             <div className="text-sm text-gray-500">
-                                                ID: {student.studentId}
+                                                ID: {student.student_id}
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-center">

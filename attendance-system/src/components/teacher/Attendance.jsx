@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { enhancedApi } from '../../api/enhancedApi';
-// Icons removed - using text labels instead
+import React, { useState, useMemo } from 'react';
+import { useApi } from '../../hooks/useApi';
+import { FiSearch, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
+import LoadingSpinner from '../LoadingSpinner';
 
 const statusStyles = {
     present: 'bg-green-100 text-green-800',
@@ -10,51 +11,35 @@ const statusStyles = {
 };
 
 const Attendance = () => {
-    const [records, setRecords] = useState([]);
-    const [classes, setClasses] = useState([]);
-    const [students, setStudents] = useState([]);
     const [filters, setFilters] = useState({
         searchTerm: '',
         classId: 'all',
         dateFrom: '',
         dateTo: '',
     });
-    const [error, setError] = useState(null);
-    const [isLoading, setIsLoading] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 15;
 
-    const fetchInitialData = useCallback(async () => {
-        setIsLoading(true);
-        try {
-            const [attendanceData, classesData, studentsData] = await Promise.all([
-                enhancedApi.getAttendance(),
-                enhancedApi.getClasses(),
-                enhancedApi.getStudents()
-            ]);
+    // API Hooks
+    const { data: recordsData, isLoading: recordsLoading, error: recordsError } = useApi('getAttendance', { autoTrigger: true });
+    const { data: classesData, isLoading: classesLoading, error: classesError } = useApi('getClasses', { autoTrigger: true });
+    const { data: studentsData, isLoading: studentsLoading, error: studentsError } = useApi('getStudents', { autoTrigger: true });
 
-            const studentMap = new Map(studentsData.map(s => [s.id, s]));
-            const classMap = new Map(classesData.map(c => [c.id, c]));
+    const isLoading = recordsLoading || classesLoading || studentsLoading;
+    const error = recordsError || classesError || studentsError;
 
-            const enrichedRecords = attendanceData.map(rec => ({
-                ...rec,
-                studentName: studentMap.get(rec.studentId)?.name || 'Unknown Student',
-                className: classMap.get(rec.classId)?.name || 'Unknown Class',
-            }));
+    const enrichedRecords = useMemo(() => {
+        if (!recordsData || !studentsData || !classesData) return [];
+        
+        const studentMap = new Map(studentsData.map(s => [s.id, s]));
+        const classMap = new Map(classesData.map(c => [c.id, c]));
 
-            setRecords(enrichedRecords);
-            setClasses(classesData);
-            setStudents(studentsData);
-        } catch (err) {
-            setError("Failed to load attendance records.");
-        } finally {
-            setIsLoading(false);
-        }
-    }, []);
-
-    useEffect(() => {
-        fetchInitialData();
-    }, [fetchInitialData]);
+        return recordsData.map(rec => ({
+            ...rec,
+            studentName: studentMap.get(rec.studentId)?.name || 'Unknown Student',
+            className: classMap.get(rec.classId)?.name || 'Unknown Class',
+        }));
+    }, [recordsData, studentsData, classesData]);
 
     const handleFilterChange = (e) => {
         const { name, value } = e.target;
@@ -63,14 +48,14 @@ const Attendance = () => {
     };
 
     const filteredRecords = useMemo(() => {
-        return records.filter(record => {
+        return enrichedRecords.filter(record => {
             const searchTermMatch = filters.searchTerm ? record.studentName.toLowerCase().includes(filters.searchTerm.toLowerCase()) : true;
             const classMatch = filters.classId !== 'all' ? record.classId === filters.classId : true;
             const dateFromMatch = filters.dateFrom ? record.date >= filters.dateFrom : true;
             const dateToMatch = filters.dateTo ? record.date <= filters.dateTo : true;
             return searchTermMatch && classMatch && dateFromMatch && dateToMatch;
         });
-    }, [records, filters]);
+    }, [enrichedRecords, filters]);
 
     const paginatedRecords = useMemo(() => {
         const startIndex = (currentPage - 1) * itemsPerPage;
@@ -78,6 +63,10 @@ const Attendance = () => {
     }, [filteredRecords, currentPage, itemsPerPage]);
 
     const totalPages = Math.ceil(filteredRecords.length / itemsPerPage);
+
+    if (isLoading) {
+        return <LoadingSpinner />;
+    }
 
     return (
         <div className="p-4 sm:p-6 lg:p-8">
@@ -100,7 +89,7 @@ const Attendance = () => {
                     </div>
                     <select name="classId" value={filters.classId} onChange={handleFilterChange} className="w-full p-2 border rounded-lg bg-white">
                         <option value="all">All Classes</option>
-                        {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        {(classesData || []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
                     <input type="date" name="dateFrom" value={filters.dateFrom} onChange={handleFilterChange} className="w-full p-2 border rounded-lg" />
                     <input type="date" name="dateTo" value={filters.dateTo} onChange={handleFilterChange} className="w-full p-2 border rounded-lg" />
@@ -119,9 +108,7 @@ const Attendance = () => {
                         </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                        {isLoading ? (
-                            <tr><td colSpan="5" className="text-center py-8 text-gray-500">Loading records...</td></tr>
-                        ) : paginatedRecords.length > 0 ? (
+                        {paginatedRecords.length > 0 ? (
                             paginatedRecords.map(record => (
                                 <tr key={record.id} className="hover:bg-gray-50">
                                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{record.date}</td>

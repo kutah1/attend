@@ -1,638 +1,352 @@
+const { getRepository, LessThan, MoreThan, In } = require('typeorm');
 const SupabaseService = require('./SupabaseService');
+const debug = require('debug')('attendance:sync-service');
+
+class SyncError extends Error {
+    constructor(message, code, details = {}) {
+        super(message);
+        this.name = 'SyncError';
+        this.code = code;
+        this.details = details;
+    }
+}
 
 /**
- * Sync service for pushing local data to cloud
- * Implements outbox pattern with retries and exponential backoff
+ * Sync service for pushing local data to the cloud.
+ * Implements an outbox pattern with retries and exponential backoff.
  */
 class SyncService {
-  constructor(localDb, config) {
-    this.localDb = localDb;
-    this.config = config;
+  constructor(privacyEngine, config) {
+    if (!privacyEngine || !config) {
+        throw new SyncError('PrivacyEngine and config are required.', 'CONSTRUCTOR_FAILED');
+    }
+    this.privacyEngine = privacyEngine;
+    this.config = config.sync;
     this.supabaseService = new SupabaseService();
     this.isRunning = false;
     this.retryTimeouts = new Map();
+    this.accessToken = null;
+    this.schoolId = null;
   }
 
   /**
-   * Initialize sync service with user session and validate environment
+   * Initializes the sync service with a user session and validates the environment.
+   * @param {string} accessToken - The user's JWT access token.
+   * @param {string} schoolId - The user's school ID.
    */
-  async initialize(accessToken) {
-    if (!accessToken) {
-      throw new Error('Access token required for sync operations');
+  async initialize(accessToken, schoolId) {
+    if (!accessToken || !schoolId) {
+      throw new SyncError('Access token and school ID are required for sync.', 'INIT_FAILED');
     }
+    this.accessToken = accessToken;
+    this.schoolId = schoolId;
+    debug(`Initializing SyncService for school ${schoolId}`);
 
     try {
-      // Validate database state
-      const dbHealth = await this.localDb.healthCheck();
-      if (!dbHealth.isHealthy) {
-        throw new Error(`Local database unhealthy: ${dbHealth.error}`);
+      const health = await this.privacyEngine.healthCheck();
+      if (health.status !== 'healthy') {
+        throw new SyncError(`Privacy engine is unhealthy: ${health.details}`, 'PRIVACY_ENGINE_UNHEALTHY');
       }
 
-      // Set up Supabase session
-      this.supabaseService.setUserSession(accessToken);
-      
-      // Verify connection and permissions with retry
-      const connectionTest = await this.withRetry(async () => {
-        const test = await this.supabaseService.testConnection(accessToken);
-        if (test.user.status !== 'connected') {
-          throw new Error(`User connection failed: ${test.user.error || 'Unknown error'}`);
-        }
-        return test;
-      });
-
-      // Initialize sync metadata
       await this.initializeSyncMetadata();
-
-      // Clear any orphaned timeouts
-      this.cleanup();
-
-      // Resume any pending retries
+      this.cleanup(); // Clear any orphaned timeouts
       await this.resumePendingRetries();
 
-      console.log('✓ Sync service initialized successfully');
-      
+      debug('✓ Sync service initialized successfully');
       return {
         status: 'initialized',
-        connection: connectionTest,
         pendingItems: await this.getPendingSyncCounts()
       };
-
     } catch (error) {
-      const enhancedError = new Error(`Sync service initialization failed: ${error.message}`);
-      enhancedError.originalError = error;
-      enhancedError.code = 'SYNC_INIT_FAILED';
-      throw enhancedError;
+      debug('Sync service initialization failed:', error);
+      throw new SyncError(`Initialization failed: ${error.message}`, 'INIT_FAILED', { originalError: error });
     }
   }
 
   /**
-   * Initialize sync metadata tables and recover state
+   * Resets processing status for items that were in progress during a crash.
    */
   async initializeSyncMetadata() {
-    // Ensure metadata table exists and is accessible
-    await this.localDb.run(`
-      CREATE TABLE IF NOT EXISTS sync_metadata (
-        key TEXT PRIMARY KEY,
-        value TEXT,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-
-    // Initialize default metadata if not exists
-    const defaults = {
-      'sync_version': '1.0',
-      'last_health_check': new Date().toISOString(),
-      'sync_enabled': 'true'
-    };
-
-    for (const [key, value] of Object.entries(defaults)) {
-      await this.localDb.run(`
-        INSERT OR IGNORE INTO sync_metadata (key, value)
-        VALUES (?, ?)
-      `, [key, value]);
-    }
-
-    // Clean up any stale state
-    await this.localDb.run(`
-      UPDATE outbox
-      SET synced_at = NULL,
-          attempts = attempts + 1,
-          last_error = 'Service restart detected'
-      WHERE synced_at IS NULL
-        AND last_attempt_at IS NOT NULL
-        AND attempts < ?
-    `, [this.config.sync.maxRetryAttempts]);
+    const outboxRepo = getRepository('Outbox');
+    debug('Resetting status for orphaned outbox items.');
+    await outboxRepo
+      .createQueryBuilder()
+      .update()
+      .set({
+        status: 'pending',
+        last_error: 'Service restarted during processing.',
+      })
+      .where("status = 'processing'")
+      .execute();
   }
 
   /**
-   * Resume pending retry operations after service restart
+   * Resumes retry operations for items that previously failed.
    */
   async resumePendingRetries() {
-    const pendingItems = await this.localDb.all(`
-      SELECT id, type, attempts, last_attempt_at
-      FROM outbox
-      WHERE synced_at IS NULL
-        AND attempts > 0
-        AND attempts < ?
-    `, [this.config.sync.maxRetryAttempts]);
+    const outboxRepo = getRepository('Outbox');
+    const itemsToRetry = await outboxRepo.find({
+      where: {
+        status: 'failed',
+        attempts: LessThan(this.config.maxRetryAttempts)
+      },
+    });
 
-    for (const item of pendingItems) {
-      const backoffMs = Math.min(
-        this.config.sync.maxBackoffMs,
-        1000 * Math.pow(this.config.sync.backoffMultiplier, item.attempts)
-      );
-
-      this.scheduleRetry(item.id, backoffMs);
+    if (itemsToRetry.length > 0) {
+        debug(`Resuming ${itemsToRetry.length} pending retry operations.`);
+        for (const item of itemsToRetry) {
+            const backoffMs = this.calculateBackoff(item.attempts);
+            this.scheduleRetry(item.id, backoffMs);
+        }
     }
-
-    console.log(`Resumed ${pendingItems.length} pending retry operations`);
   }
 
   /**
-   * Get counts of pending sync items by type
-   */
-  async getPendingSyncCounts() {
-    const counts = await this.localDb.all(`
-      SELECT type, COUNT(*) as count
-      FROM outbox
-      WHERE synced_at IS NULL
-      GROUP BY type
-    `);
-
-    return counts.reduce((acc, row) => {
-      acc[row.type] = row.count;
-      return acc;
-    }, {});
-  }
-
-  /**
-   * Start sync process for all pending items
+   * Starts the main sync process for all pending items.
    */
   async syncAll(options = {}) {
-    const { 
-      types = ['student', 'attendance', 'class'],
-      batchSize = this.config.sync.batchSize,
-      force = false 
-    } = options;
+    const { types = ['student', 'attendance'], batchSize = this.config.batchSize, force = false } = options;
 
     if (this.isRunning && !force) {
-      throw new Error('Sync already in progress. Use force=true to override.');
+      debug('Sync already in progress. Skipping.');
+      throw new SyncError('Sync already in progress. Use force=true to override.', 'SYNC_IN_PROGRESS');
     }
 
     this.isRunning = true;
-    
+    debug('🔄 Starting sync process...');
+    const results = { students: { processed: 0, failed: 0 }, attendance: { processed: 0, failed: 0 } };
+
     try {
-      console.log('🔄 Starting sync process...');
-      
-      const results = {
-        students: { processed: 0, errors: 0 },
-        attendance: { processed: 0, errors: 0 },
-        classes: { processed: 0, errors: 0 },
-        startTime: new Date(),
-        endTime: null
-      };
-
-      // Sync each type in order
       for (const type of types) {
-        console.log(`📤 Syncing ${type} records...`);
+        debug(`📤 Syncing ${type} records...`);
         const typeResult = await this.syncType(type, batchSize);
-        results[type === 'class' ? 'classes' : type] = typeResult;
+        results[type === 'student' ? 'students' : type] = typeResult;
       }
-
-      results.endTime = new Date();
-      results.duration = results.endTime - results.startTime;
-
-      console.log(`✅ Sync completed in ${results.duration}ms`);
-      
-      // Update sync metadata
-      await this.updateSyncMetadata('last_sync_completed', results.endTime.toISOString());
-      await this.updateSyncMetadata('last_sync_results', JSON.stringify(results));
-
+      debug('✅ Sync process completed.');
       return results;
-
     } catch (error) {
-      console.error('❌ Sync failed:', error.message);
-      await this.updateSyncMetadata('last_sync_error', error.message);
-      throw error;
+      debug('❌ Sync process failed:', error);
+      throw error; // Re-throw after logging
     } finally {
       this.isRunning = false;
     }
   }
 
   /**
-   * Sync specific type of records
+   * Syncs a specific type of record in batches.
    */
   async syncType(type, batchSize) {
-    const pendingItems = await this.getPendingItems(type);
-    
-    if (pendingItems.length === 0) {
-      console.log(`  No pending ${type} records`);
-      return { processed: 0, errors: 0, batches: 0 };
-    }
+    const outboxRepo = getRepository('Outbox');
+    let processed = 0, failed = 0, batches = 0;
 
-    console.log(`  Found ${pendingItems.length} pending ${type} records`);
+    while (true) {
+      const batch = await outboxRepo.find({
+        where: { type, status: 'pending' },
+        order: { created_at: 'ASC' },
+        take: batchSize,
+      });
 
-    let processed = 0;
-    let errors = 0;
-    let batches = 0;
-
-    // Process in batches
-    for (let i = 0; i < pendingItems.length; i += batchSize) {
-      const batch = pendingItems.slice(i, i + batchSize);
+      if (batch.length === 0) {
+        break;
+      }
       batches++;
+      debug(`  Processing batch ${batches} of ${type}s with ${batch.length} items.`);
 
       try {
         await this.processBatch(type, batch);
         processed += batch.length;
-        console.log(`    Batch ${batches}: ${batch.length} records processed`);
       } catch (error) {
-        console.error(`    Batch ${batches} failed:`, error.message);
-        errors += batch.length;
-        
-        // Mark batch items as failed
-        await this.markBatchFailed(batch, error.message);
+        debug(`  Batch ${batches} failed: ${error.message}`);
+        failed += batch.length;
+        // Error handling is done within processBatch, just count failures here.
       }
     }
-
-    return { processed, errors, batches };
+    debug(`  Finished syncing ${type}: ${processed} processed, ${failed} failed.`);
+    return { processed, failed, batches };
   }
 
   /**
-   * Get pending items from outbox
-   */
-  async getPendingItems(type) {
-    const items = await this.localDb.all(`
-      SELECT * FROM outbox 
-      WHERE type = ? AND synced_at IS NULL
-      ORDER BY created_at ASC
-    `, [type]);
-
-    return items;
-  }
-
-  /**
-   * Process a batch of outbox items with transaction support
+   * Processes a single batch of outbox items within a transaction.
    */
   async processBatch(type, batch) {
-    // Begin transaction
-    await this.localDb.beginTransaction();
+    const batchIds = batch.map(item => item.id);
+    const queryRunner = this.privacyEngine.db.createQueryRunner();
+    await queryRunner.connect();
     
     try {
-      // Verify data integrity before sync
-      await this.verifyDataIntegrity(type, batch);
+      // Mark batch as 'processing' to prevent re-picking
+      await queryRunner.manager.getRepository('Outbox').update(batchIds, { status: 'processing' });
 
-      // Prepare cloud data with validation
-      const cloudRecords = await Promise.all(batch.map(async item => {
-        try {
-          const payload = JSON.parse(item.payload);
-          
-          // Validate payload schema
-          await this.validatePayload(type, payload);
-          
-          // Prepare record based on type
-          if (type === 'student') {
-            return this.prepareStudentForCloud(payload);
-          } else if (type === 'attendance') {
-            return this.prepareAttendanceForCloud(payload);
-          } else if (type === 'class') {
-            return this.prepareClassForCloud(payload);
-          }
-          
-          throw new Error(`Unknown sync type: ${type}`);
-        } catch (error) {
-          // Log individual record errors but continue processing
-          console.error(`Error preparing record ${item.id}:`, error);
-          throw error;
-        }
-      }));
-
-      // Send to cloud with retry and circuit breaker
-      let cloudResult;
-      try {
+      const cloudRecords = batch.map(item => this.prepareRecordForCloud(type, item));
+      
+      await this.withRetry(async () => {
         if (type === 'student') {
-          cloudResult = await this.withRetry(() => 
-            this.supabaseService.upsertStudents(cloudRecords)
-          );
+          await this.supabaseService.upsertStudents(this.accessToken, cloudRecords);
         } else if (type === 'attendance') {
-          cloudResult = await this.withRetry(() => 
-            this.supabaseService.insertAttendanceRecords(cloudRecords)
-          );
-        } else if (type === 'class') {
-          // Classes are embedded in student records
-          cloudResult = [];
+          await this.supabaseService.insertAttendanceRecords(this.accessToken, cloudRecords);
         }
-      } catch (error) {
-        // Handle specific cloud errors
-        if (error.code === 'DUPLICATE_RECORD') {
-          // Handle duplicate records gracefully
-          console.warn('Duplicate records detected:', error.details);
-          cloudResult = error.partialResult || [];
-        } else {
-          throw error;
-        }
-      }
+      });
 
-      // Verify cloud sync success
-      if (!this.verifySyncResult(cloudResult, cloudRecords)) {
-        throw new Error('Cloud sync verification failed');
-      }
-
-      // Mark as synced within transaction
-      await this.markBatchSynced(batch);
-
-      // Commit transaction
-      await this.localDb.commitTransaction();
-      
-      return cloudResult;
-
+      // If successful, mark as 'synced'
+      await queryRunner.manager.getRepository('Outbox').update(batchIds, {
+        status: 'synced',
+        synced_at: new Date(),
+        last_error: null,
+      });
+      debug(`    Batch of ${batch.length} ${type}s synced successfully.`);
     } catch (error) {
-      // Rollback transaction on any error
-      await this.localDb.rollbackTransaction();
-      
-      // Enhance error with context
-      const enhancedError = new Error(`Batch sync failed: ${error.message}`);
-      enhancedError.originalError = error;
-      enhancedError.batchIds = batch.map(item => item.id);
-      enhancedError.type = type;
-      
-      throw enhancedError;
+      debug(`    Error processing batch: ${error.message}`);
+      // If failed, mark as 'failed' and schedule retry
+      await this.markBatchFailed(queryRunner.manager.getRepository('Outbox'), batch, error.message);
+      throw new SyncError(`Batch sync failed for type ${type}`, 'BATCH_FAILED', { originalError: error });
+    } finally {
+      await queryRunner.release();
     }
   }
 
   /**
-   * Verify data integrity before sync
+   * Prepares a record for cloud submission by parsing its payload and adding metadata.
    */
-  async verifyDataIntegrity(type, batch) {
-    for (const item of batch) {
+  prepareRecordForCloud(type, item) {
+    try {
       const payload = JSON.parse(item.payload);
       
+      const baseRecord = {
+        school_id: this.schoolId,
+        student_token: payload.student_token,
+      };
+
       if (type === 'student') {
-        // Verify student exists in local database
-        const student = await this.localDb.get(
-          'SELECT student_token FROM students_local WHERE student_token = ?',
-          [payload.student_token]
-        );
-        if (!student) {
-          throw new Error(`Student ${payload.student_token} not found in local database`);
-        }
-      } else if (type === 'attendance') {
-        // Verify student and date validity
-        const student = await this.localDb.get(
-          'SELECT student_token FROM students_local WHERE student_token = ?',
-          [payload.student_token]
-        );
-        if (!student) {
-          throw new Error(`Student ${payload.student_token} not found for attendance record`);
-        }
-        
-        // Validate date format and range
-        const date = new Date(payload.att_date);
-        if (isNaN(date.getTime())) {
-          throw new Error(`Invalid attendance date: ${payload.att_date}`);
-        }
+        return {
+          ...baseRecord,
+          class_token: payload.class_token || null,
+          status: payload.status || 'active',
+        };
       }
-    }
-  }
-
-  /**
-   * Validate payload schema
-   */
-  async validatePayload(type, payload) {
-    const requiredFields = {
-      student: ['student_token', 'status'],
-      attendance: ['student_token', 'att_date', 'status'],
-      class: ['class_token', 'class_name']
-    };
-
-    const fields = requiredFields[type];
-    if (!fields) {
-      throw new Error(`Unknown type: ${type}`);
-    }
-
-    for (const field of fields) {
-      if (!payload[field]) {
-        throw new Error(`Missing required field: ${field}`);
+      if (type === 'attendance') {
+        return {
+          ...baseRecord,
+          att_date: payload.att_date,
+          period: payload.period || null,
+          status: payload.status,
+          reason_code: payload.reason_code || null,
+        };
       }
+      throw new Error(`Unknown sync type: ${type}`);
+    } catch (error) {
+      debug(`Error preparing record ${item.id}: ${error.message}`);
+      throw new SyncError(`Invalid payload for item ${item.id}`, 'INVALID_PAYLOAD', { originalError: error });
     }
   }
 
   /**
-   * Verify sync result matches expectations
+   * Marks a batch of items as failed and schedules them for retry.
    */
-  verifySyncResult(result, records) {
-    if (!Array.isArray(result)) {
-      return false;
-    }
-    
-    // Basic length check
-    if (result.length !== records.length) {
-      console.error(`Sync result count mismatch: expected ${records.length}, got ${result.length}`);
-      return false;
-    }
-
-    // Verify each record has required fields
-    return result.every(record => {
-      return record && record.id && !record.error;
-    });
-  }
-
-  /**
-   * Retry helper with exponential backoff
-   */
-  async withRetry(operation, maxAttempts = 3) {
-    let lastError;
-    
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        return await operation();
-      } catch (error) {
-        lastError = error;
-        
-        if (attempt < maxAttempts) {
-          const delay = Math.min(
-            this.config.sync.maxBackoffMs,
-            1000 * Math.pow(2, attempt - 1)
-          );
-          
-          console.warn(`Retry attempt ${attempt} failed, waiting ${delay}ms:`, error.message);
-          await new Promise(resolve => setTimeout(resolve, delay));
-        }
-      }
-    }
-    
-    throw lastError;
-  }
-
-  /**
-   * Prepare student record for cloud (anonymized)
-   */
-  prepareStudentForCloud(payload) {
-    // Ensure all required fields are present
-    if (!payload.student_token) {
-      throw new Error('Missing student_token in student payload');
-    }
-
-    return {
-      school_id: this.getSchoolIdFromSession(),
-      student_token: payload.student_token,
-      class_token: payload.class_token || null, // Ensure class_token is not undefined
-      status: payload.status || 'active', // Default to active if status is missing
-      // The following fields are often not in the outbox for a simple status change
-      effective_from: payload.effective_from || null,
-      effective_to: payload.effective_to || null,
-      attributes_hash: payload.attributes_hash || null
-    };
-  }
-
-  /**
-   * Prepare attendance record for cloud (anonymized)
-   */
-  prepareAttendanceForCloud(payload) {
-    return {
-      school_id: this.getSchoolIdFromSession(),
-      student_token: payload.student_token,
-      att_date: payload.att_date,
-      period: payload.period || null,
-      status: payload.status,
-      reason_code: payload.reason_code || null
-    };
-  }
-
-  /**
-   * Prepare class record for cloud (anonymized)
-   */
-  prepareClassForCloud(payload) {
-    return {
-      class_token: payload.class_token,
-      class_name: payload.class_name // This might be anonymized in future
-    };
-  }
-
-  /**
-   * Mark batch as successfully synced
-   */
-  async markBatchSynced(batch) {
-    const ids = batch.map(item => item.id);
-    const placeholders = ids.map(() => '?').join(',');
-    
-    await this.localDb.run(`
-      UPDATE outbox 
-      SET synced_at = CURRENT_TIMESTAMP,
-          attempts = attempts + 1,
-          last_attempt_at = CURRENT_TIMESTAMP
-      WHERE id IN (${placeholders})
-    `, ids);
-  }
-
-  /**
-   * Mark batch as failed with error
-   */
-  async markBatchFailed(batch, errorMessage) {
+  async markBatchFailed(outboxRepo, batch, errorMessage) {
     for (const item of batch) {
       const newAttempts = item.attempts + 1;
-      
-      // Calculate backoff delay
-      const backoffMs = Math.min(
-        this.config.sync.maxBackoffMs,
-        1000 * Math.pow(this.config.sync.backoffMultiplier, newAttempts - 1)
-      );
+      await outboxRepo.update(item.id, {
+        status: 'failed',
+        attempts: newAttempts,
+        last_error: errorMessage,
+        last_attempt_at: new Date(),
+      });
 
-      await this.localDb.run(`
-        UPDATE outbox 
-        SET attempts = ?,
-            last_error = ?,
-            last_attempt_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `, [newAttempts, errorMessage, item.id]);
-
-      // Schedule retry if under max attempts
-      if (newAttempts < this.config.sync.maxRetryAttempts) {
+      if (newAttempts < this.config.maxRetryAttempts) {
+        const backoffMs = this.calculateBackoff(newAttempts);
         this.scheduleRetry(item.id, backoffMs);
       } else {
-        console.error(`❌ Item ${item.id} exceeded max retry attempts, giving up`);
+        debug(`❌ Item ${item.id} exceeded max retry attempts. Marking as dead.`);
+        await outboxRepo.update(item.id, { status: 'dead' });
       }
     }
   }
 
   /**
-   * Schedule retry for failed item
+   * Schedules a single item to be retried after a delay.
    */
   scheduleRetry(itemId, delayMs) {
-    // Clear existing timeout
     if (this.retryTimeouts.has(itemId)) {
       clearTimeout(this.retryTimeouts.get(itemId));
     }
-
-    // Schedule new retry
-    const timeoutId = setTimeout(async () => {
-      try {
-        console.log(`🔄 Retrying item ${itemId}...`);
-        await this.retryItem(itemId);
-      } catch (error) {
-        console.error(`Retry failed for item ${itemId}:`, error.message);
-      } finally {
-        this.retryTimeouts.delete(itemId);
-      }
+    debug(`⏰ Scheduled retry for item ${itemId} in ${delayMs}ms`);
+    const timeoutId = setTimeout(() => {
+      this.retryItem(itemId).catch(err => debug(`Retry for item ${itemId} failed: ${err.message}`));
+      this.retryTimeouts.delete(itemId);
     }, delayMs);
-
     this.retryTimeouts.set(itemId, timeoutId);
-    console.log(`⏰ Scheduled retry for item ${itemId} in ${delayMs}ms`);
   }
 
   /**
-   * Retry individual item
+   * Retries a single failed item.
    */
   async retryItem(itemId) {
-    const item = await this.localDb.get('SELECT * FROM outbox WHERE id = ?', [itemId]);
-    
-    if (!item || item.synced_at) {
-      return; // Already synced or not found
-    }
+    const outboxRepo = getRepository('Outbox');
+    const item = await outboxRepo.findOne(itemId);
 
+    if (!item || item.status !== 'failed') {
+      debug(`Skipping retry for item ${itemId}, status is now '${item?.status}'.`);
+      return;
+    }
+    
+    debug(`🔄 Retrying item ${itemId}...`);
     await this.processBatch(item.type, [item]);
   }
 
   /**
-   * Get school ID from current session (mock implementation)
+   * Executes an operation with exponential backoff retries.
    */
-  getSchoolIdFromSession() {
-    // In real implementation, extract from JWT
-    // For now, return a placeholder
-    return '00000000-0000-0000-0000-000000000000';
+  async withRetry(operation) {
+    let lastError;
+    for (let attempt = 1; attempt <= this.config.maxRetryAttempts; attempt++) {
+      try {
+        return await operation();
+      } catch (error) {
+        lastError = error;
+        if (attempt < this.config.maxRetryAttempts) {
+          const delay = this.calculateBackoff(attempt);
+          debug(`Retry attempt ${attempt} failed, waiting ${delay}ms: ${error.message}`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  calculateBackoff(attempt) {
+      return Math.min(
+          this.config.maxBackoffMs,
+          this.config.baseBackoffMs * Math.pow(this.config.backoffMultiplier, attempt - 1)
+      );
   }
 
   /**
-   * Update sync metadata
+   * Gets counts of pending sync items by type.
    */
-  async updateSyncMetadata(key, value) {
-    await this.localDb.run(`
-      INSERT OR REPLACE INTO sync_metadata (key, value)
-      VALUES (?, ?)
-    `, [key, value]);
+  async getPendingSyncCounts() {
+    const outboxRepo = getRepository('Outbox');
+    const counts = await outboxRepo
+      .createQueryBuilder('outbox')
+      .select('outbox.type', 'type')
+      .addSelect('COUNT(*)', 'count')
+      .where("outbox.status IN ('pending', 'failed')")
+      .groupBy('outbox.type')
+      .getRawMany();
+
+    return counts.reduce((acc, row) => {
+      acc[row.type] = parseInt(row.count, 10);
+      return acc;
+    }, {});
   }
 
   /**
-   * Get sync status
-   */
-  async getSyncStatus() {
-    const pendingCounts = await this.localDb.all(`
-      SELECT type, COUNT(*) as count
-      FROM outbox 
-      WHERE synced_at IS NULL
-      GROUP BY type
-    `);
-
-    const lastSync = await this.localDb.get(
-      'SELECT value FROM sync_metadata WHERE key = ?',
-      ['last_sync_completed']
-    );
-
-    const lastError = await this.localDb.get(
-      'SELECT value FROM sync_metadata WHERE key = ?',
-      ['last_sync_error']
-    );
-
-    const pending = {};
-    pendingCounts.forEach(row => {
-      pending[row.type] = row.count;
-    });
-
-    return {
-      isRunning: this.isRunning,
-      pending,
-      totalPending: Object.values(pending).reduce((sum, count) => sum + count, 0),
-      lastSync: lastSync?.value || null,
-      lastError: lastError?.value || null
-    };
-  }
-
-  /**
-   * Clear retry timeouts
+   * Cleans up any running timers.
    */
   cleanup() {
     this.retryTimeouts.forEach(timeoutId => clearTimeout(timeoutId));
     this.retryTimeouts.clear();
     this.isRunning = false;
+    debug('SyncService cleaned up.');
   }
 }
 

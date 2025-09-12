@@ -1,40 +1,42 @@
 const metricsManager = require('../services/LocalMetricsManager');
+const debug = require('debug')('attendance:metrics-middleware');
 
 /**
  * Middleware to automatically record API metrics
  */
 function metricsMiddleware(options = {}) {
+  const { ignorePaths = [] } = options;
+
   return async (req, res, next) => {
     // Skip metrics for certain paths
-    if (options.ignorePaths && options.ignorePaths.some(p => req.path.startsWith(p))) {
+    if (ignorePaths.some(p => req.path.startsWith(p))) {
       return next();
     }
 
     const start = Date.now();
 
-    // Store original end function
-    const originalEnd = res.end;
-
-    // Override end function to capture response
-    res.end = function(...args) {
+    res.on('finish', () => {
       const duration = Date.now() - start;
+      const schoolId = req.user?.schoolId || 'anonymous';
+      const isError = res.statusCode >= 400;
 
-      // Record metric
-      metricsManager.recordMetric({
-        school_id: req.user?.school_id || 'anonymous',
+      const metric = {
+        school_id: schoolId,
         metric_type: 'api',
         path: req.path,
+        method: req.method,
+        status_code: res.statusCode,
         request_count: 1,
-        error_count: res.statusCode >= 400 ? 1 : 0,
-        response_time: duration
-      }).catch(err => {
-        // Log error but don't affect the response
-        console.error('Error recording metric:', err);
-      });
+        error_count: isError ? 1 : 0,
+        response_time: duration,
+        user_id: req.user?.id,
+        api_key_id: req.user?.keyId,
+      };
 
-      // Call original end
-      originalEnd.apply(res, args);
-    };
+      metricsManager.recordMetric(metric).catch(err => {
+        debug('Error recording API metric:', err);
+      });
+    });
 
     next();
   };
@@ -43,7 +45,9 @@ function metricsMiddleware(options = {}) {
 /**
  * Database operation metrics wrapper
  */
-function withDatabaseMetrics(operation, schoolId) {
+function withDatabaseMetrics(operation, schoolId, operationName) {
+  const opName = operationName || operation.name || 'unknown_db_op';
+
   return async (...args) => {
     const start = Date.now();
     try {
@@ -54,7 +58,7 @@ function withDatabaseMetrics(operation, schoolId) {
       await metricsManager.recordMetric({
         school_id: schoolId,
         metric_type: 'database',
-        path: operation.name || 'unknown',
+        operation: opName,
         response_time: duration,
         error_count: 0
       });
@@ -67,11 +71,12 @@ function withDatabaseMetrics(operation, schoolId) {
       await metricsManager.recordMetric({
         school_id: schoolId,
         metric_type: 'database',
-        path: operation.name || 'unknown',
+        operation: opName,
         response_time: duration,
         error_count: 1
       });
 
+      debug(`Error in instrumented DB operation '${opName}':`, error);
       throw error;
     }
   };

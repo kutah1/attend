@@ -1,14 +1,38 @@
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs-extra');
-const sqlite3 = require('sqlite3').verbose();
-const { encrypt, decrypt } = require('./crypto');
-const { promisify } = require('util');
+const { createConnection, getConnection, getManager } = require('typeorm');
+const DatabaseManager = require('./DatabaseManager');
+const Student = require('./entities/Student');
+const Class = require('./entities/Class');
+const Attendance = require('./entities/Attendance');
+const Outbox = require('./entities/Outbox');
+const validate = require('validate.js');
 
 /**
  * Privacy Engine - Core tokenization and local storage system
  * Handles per-school salt generation, deterministic tokenization,
- * and local SQLite database management for PII protection
+ * and local SQLite database management with TypeORM for PII protection
+ * 
+ * Uses TypeORM for data access and management with support for 
+ * database encryption and secure operations.
+ */uire('crypto');
+const path = require('path');
+const fs = require('fs-extra');
+const { createConnection, getConnection, Connection } = require('typeorm');
+const DatabaseManager = require('./DatabaseManager');
+const Student = require('./entities/Student');
+const Class = require('./entities/Class');
+const Attendance = require('./entities/Attendance');
+const Outbox = require('./entities/Outbox');
+
+/**
+ * Privacy Engine - Core tokenization and local storage system
+ * Handles per-school salt generation, deterministic tokenization,
+ * and local SQLite database management with TypeORM for PII protection
+ * 
+ * Uses TypeORM for data access and management with support for 
+ * database encryption and secure operations.
  */
 class PrivacyEngine {
   constructor(dataDir = './data') {
@@ -18,8 +42,14 @@ class PrivacyEngine {
     this.dbPath = path.join(dataDir, 'local.db');
     this.encryptedDbPath = path.join(dataDir, 'local.db.encrypted');
     this.salt = null;
-    this.db = null;
+    this.db = null; // Will hold TypeORM connection
     this.isLocked = true;
+
+    // TypeORM repository references
+    this.studentRepository = null;
+    this.classRepository = null;
+    this.attendanceRepository = null;
+    this.outboxRepository = null;
   }
 
   /**
@@ -52,6 +82,14 @@ class PrivacyEngine {
     } else {
         // Encrypted database exists. This is the normal state.
         this.isLocked = true;
+    }
+
+    // If database is not locked, initialize repositories
+    if (!this.isLocked && this.db) {
+      this.studentRepository = this.db.getRepository(Student);
+      this.classRepository = this.db.getRepository(Class);
+      this.attendanceRepository = this.db.getRepository(Attendance);
+      this.outboxRepository = this.db.getRepository(Outbox);
     }
   }
 
@@ -142,169 +180,152 @@ class PrivacyEngine {
   }
 
   /**
-   * Initialize SQLite database with schema
+   * Initialize TypeORM database connection and schema
    */
   async initializeDatabase(dbBuffer = null) {
-    return new Promise((resolve, reject) => {
-      // Use in-memory database if a buffer is provided (for decryption)
+    try {
+      // Close any existing connections
+      await this.cleanup();
+
       const dbPath = dbBuffer ? ':memory:' : this.dbPath;
 
-      this.db = new sqlite3.Database(dbPath, (err) => {
-        if (err) {
-          reject(err);
-          return;
+      // TypeORM connection configuration
+      const connectionOptions = {
+        type: 'better-sqlite3',
+        database: dbPath,
+        entities: [Student, Class, Attendance, Outbox],
+        synchronize: true, // Auto-create schema in development
+        logging: ['error', 'warn'],
+        // Custom options for encryption support
+        extra: {
+          deserialize: dbBuffer ? true : false,
+          encrypted: true
         }
-        
-        // Create tables
-        const schema = `
-          -- Students table (PII stored locally)
-          CREATE TABLE IF NOT EXISTS students_local (
-            student_token TEXT PRIMARY KEY,
-            local_id TEXT UNIQUE NOT NULL,
-            full_name TEXT NOT NULL,
-            class_token TEXT NOT NULL,
-            status TEXT CHECK (status IN ('active','inactive')) DEFAULT 'active',
-            effective_from DATE,
-            effective_to DATE,
-            attributes_hash TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-          );
+      };
 
-          -- Classes table
-          CREATE TABLE IF NOT EXISTS classes_local (
-            class_token TEXT PRIMARY KEY,
-            class_name TEXT UNIQUE NOT NULL,
-            year_group TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-          );
+      // Create and store the connection
+      this.db = await createConnection(connectionOptions);
 
-          -- Attendance table
-          CREATE TABLE IF NOT EXISTS attendance_local (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            student_token TEXT NOT NULL,
-            att_date DATE NOT NULL,
-            period TEXT,
-            status TEXT CHECK (status IN ('present','absent','late')) NOT NULL,
-            reason_code TEXT,
-            marked_by TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (student_token) REFERENCES students_local (student_token),
-            UNIQUE(student_token, att_date, period)
-          );
+      // Create transaction for initialization
+      const queryRunner = this.db.createQueryRunner();
+      await queryRunner.connect();
+      await queryRunner.startTransaction();
 
-          -- Outbox for sync operations
-          CREATE TABLE IF NOT EXISTS outbox (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT CHECK (type IN ('student','attendance','class')) NOT NULL,
-            payload TEXT NOT NULL,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            attempts INTEGER DEFAULT 0,
-            last_error TEXT,
-            synced_at DATETIME
-          );
+      try {
+        if (dbBuffer) {
+          // Deserialize the encrypted database buffer if provided
+          await queryRunner.query('VACUUM INTO ?', [dbBuffer]);
+        }
 
-          -- Metadata table
+        // Initialize metadata table for privacy engine state
+        await queryRunner.query(`
           CREATE TABLE IF NOT EXISTS metadata (
             key TEXT PRIMARY KEY,
             value TEXT,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-          );
+          )
+        `);
 
-          -- Indexes for performance
-          CREATE INDEX IF NOT EXISTS idx_students_class ON students_local(class_token);
-          CREATE INDEX IF NOT EXISTS idx_students_status ON students_local(status);
-          CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance_local(att_date);
-          CREATE INDEX IF NOT EXISTS idx_attendance_student_date ON attendance_local(student_token, att_date);
-          CREATE INDEX IF NOT EXISTS idx_outbox_type_synced ON outbox(type, synced_at);
-
-          -- Triggers for updated_at
-          CREATE TRIGGER IF NOT EXISTS update_students_timestamp 
-            AFTER UPDATE ON students_local
-            FOR EACH ROW 
-            BEGIN
-              UPDATE students_local SET updated_at = CURRENT_TIMESTAMP WHERE student_token = NEW.student_token;
-            END;
-
+        // Add trigger for metadata updates
+        await queryRunner.query(`
           CREATE TRIGGER IF NOT EXISTS update_metadata_timestamp 
-            AFTER UPDATE ON metadata
-            FOR EACH ROW 
-            BEGIN
-              UPDATE metadata SET updated_at = CURRENT_TIMESTAMP WHERE key = NEW.key;
-            END;
-        `;
-        
-        this.db.exec(schema, (err) => {
-          if (err) {
-            reject(err);
-          } else {
-            // If a buffer is provided, it means we are loading a decrypted database.
-            // The `deserialize` method is the correct and secure way to do this,
-            // as it loads the database directly into the in-memory instance
-            // without writing an unencrypted file to disk.
-            if (dbBuffer) {
-              this.db.deserialize(dbBuffer, (err) => {
-                if (err) {
-                  reject(new Error('Failed to deserialize database from buffer: ' + err.message));
-                } else {
-                  resolve();
-                }
-              });
-            } else {
-              resolve();
-            }
-          }
-        });
-      });
-    });
+          AFTER UPDATE ON metadata
+          FOR EACH ROW 
+          BEGIN
+            UPDATE metadata SET updated_at = CURRENT_TIMESTAMP WHERE key = NEW.key;
+          END
+        `);
+
+        // Initialize repositories
+        this.studentRepository = queryRunner.manager.getRepository(Student);
+        this.classRepository = queryRunner.manager.getRepository(Class);
+        this.attendanceRepository = queryRunner.manager.getRepository(Attendance);
+        this.outboxRepository = queryRunner.manager.getRepository(Outbox);
+
+        await queryRunner.commitTransaction();
+      } catch (error) {
+        await queryRunner.rollbackTransaction();
+        throw error;
+      } finally {
+        await queryRunner.release();
+      }
+
+      return this.db;
+
+    } catch (error) {
+      console.error('Database initialization failed:', error);
+      await this.cleanup();
+      throw new Error(`Failed to initialize database: ${error.message}`);
+    }
   }
 
   /**
    * Close database connection
    */
   async closeDatabase() {
-    if (this.db) {
-      return new Promise((resolve) => {
-        this.db.close((err) => {
-          if (err) {
-            console.error('Error closing database:', err);
-          }
-          this.db = null;
-          resolve();
-        });
-      });
+    try {
+      if (this.db && this.db.isConnected) {
+        await this.db.close();
+        this.db = null;
+      }
+    } catch (error) {
+      console.error('Error closing database connection:', error);
+      throw error;
     }
   }
 
   /**
    * Encrypts the database and locks the engine.
+   * Uses TypeORM serialization and custom encryption.
    * @param {string} password - The password to encrypt the database with.
    */
   async lock(password) {
-    if (!this.db) {
-        throw new Error('Database not initialized. Cannot lock.');
+    if (!this.isConnected()) {
+      throw new Error('Database not initialized or not connected. Cannot lock.');
     }
 
-    const dbBuffer = await new Promise((resolve, reject) => {
-        this.db.serialize((err) => {
-            if (err) reject(err);
-            else resolve(this.db.serialize());
-        });
-    });
+    const queryRunner = this.db.createQueryRunner();
+    await queryRunner.connect();
 
-    const encryptedData = await encrypt(dbBuffer, password);
-    
-    // Atomically write the encrypted database file
-    const tempPath = this.encryptedDbPath + '.tmp';
-    await fs.writeFile(tempPath, encryptedData);
-    await fs.rename(tempPath, this.encryptedDbPath);
-    
-    await this.closeDatabase();
-    this.isLocked = true;
+    try {
+      // Start transaction for final operations
+      await queryRunner.startTransaction();
 
-    // Securely remove the unencrypted database if it exists
-    if (await fs.pathExists(this.dbPath)) {
-        await fs.remove(this.dbPath);
+      try {
+        // Export database to buffer
+        const dbBuffer = await queryRunner.query('VACUUM INTO ?', [':memory:']);
+
+        // Encrypt the buffer
+        const encryptedData = await encrypt(dbBuffer, password);
+
+        // Commit any pending changes
+        await queryRunner.commitTransaction();
+
+        // Atomically write the encrypted file
+        const tempPath = this.encryptedDbPath + '.tmp';
+        await fs.writeFile(tempPath, encryptedData);
+        await fs.rename(tempPath, this.encryptedDbPath);
+
+        // Close database connection and clean up
+        await this.cleanup();
+
+        this.isLocked = true;
+
+        // Securely remove the unencrypted database if it exists
+        if (await fs.pathExists(this.dbPath)) {
+          await fs.remove(this.dbPath);
+        }
+
+      } catch (error) {
+        await queryRunner.rollbackTransaction();
+        throw error;
+      }
+
+    } catch (error) {
+      console.error('Failed to lock database:', error);
+      throw new Error(`Failed to lock database: ${error.message}`);
+    } finally {
+      await queryRunner.release();
     }
   }
 
@@ -312,23 +333,59 @@ class PrivacyEngine {
    * Decrypts the database and unlocks the engine.
    * @param {string} password - The password to decrypt the database with.
    */
+  /**
+   * Decrypts the database and unlocks the engine.
+   * @param {string} password - The password to decrypt the database with.
+   */
   async unlock(password) {
     if (!this.isLocked) {
-        return; // Already unlocked
+      return; // Already unlocked
     }
 
     if (!await fs.pathExists(this.encryptedDbPath)) {
-        throw new Error('Encrypted database not found.');
+      throw new Error('Encrypted database not found.');
     }
 
-    const encryptedData = await fs.readFile(this.encryptedDbPath);
     try {
-        const dbBuffer = await decrypt(encryptedData, password);
-        await this.initializeDatabase(dbBuffer);
+      // Read and decrypt database
+      const encryptedData = await fs.readFile(this.encryptedDbPath);
+      const dbBuffer = await decrypt(encryptedData, password);
+      
+      // Initialize database with decrypted buffer
+      await this.initializeDatabase(dbBuffer);
+      
+      // Verify database integrity with a transaction
+      const queryRunner = this.db.createQueryRunner();
+      await queryRunner.connect();
+      
+      try {
+        await queryRunner.startTransaction();
+        
+        // Verify we can read from all tables
+        await queryRunner.query('SELECT count(*) FROM students');
+        await queryRunner.query('SELECT count(*) FROM classes');
+        await queryRunner.query('SELECT count(*) FROM attendance');
+        await queryRunner.query('SELECT count(*) FROM outbox');
+        
+        // Initialize repositories
+        this.studentRepository = this.db.getRepository(Student);
+        this.classRepository = this.db.getRepository(Class);
+        this.attendanceRepository = this.db.getRepository(Attendance);
+        this.outboxRepository = this.db.getRepository(Outbox);
+        
+        await queryRunner.commitTransaction();
         this.isLocked = false;
+        
+      } catch (error) {
+        await queryRunner.rollbackTransaction();
+        throw new Error('Database integrity check failed: ' + error.message);
+      } finally {
+        await queryRunner.release();
+      }
     } catch (error) {
-        console.error("Decryption failed:", error);
-        throw new Error('Invalid password or corrupted data.');
+      console.error("Database unlock failed:", error);
+      await this.cleanup();
+      throw new Error('Invalid password or corrupted data: ' + error.message);
     }
   }
 
@@ -345,21 +402,29 @@ class PrivacyEngine {
   }
 
   /**
-   * Deactivate a list of students by their local_id
+   * Deactivate a list of students by their local_id using TypeORM
    */
-  deactivateStudents(localIds) {
-    return new Promise((resolve, reject) => {
-      if (!localIds || localIds.length === 0) {
-        return resolve({ changes: 0 });
-      }
-      const placeholders = localIds.map(() => '?').join(',');
-      const sql = `UPDATE students_local SET status = 'inactive', updated_at = CURRENT_TIMESTAMP WHERE local_id IN (${placeholders})`;
-      
-      this.db.run(sql, localIds, function(err) {
-        if (err) reject(err);
-        else resolve({ changes: this.changes });
-      });
-    });
+  async deactivateStudents(localIds) {
+    if (!this.studentRepository) {
+      throw new Error('Student repository not initialized');
+    }
+
+    if (!localIds || localIds.length === 0) {
+      return { changes: 0 };
+    }
+
+    // Use QueryBuilder to update multiple students
+    const result = await this.studentRepository
+      .createQueryBuilder()
+      .update()
+      .set({ 
+        status: 'inactive',
+        updated_at: () => 'CURRENT_TIMESTAMP'
+      })
+      .where('local_id IN (:...localIds)', { localIds })
+      .execute();
+
+    return { changes: result.affected || 0 };
   }
 
   /**
@@ -408,130 +473,169 @@ class PrivacyEngine {
   }
 
   /**
-   * Upsert student record
+   * Upsert student record using TypeORM
    */
   async upsertStudent(studentData) {
+    if (!this.studentRepository) {
+      throw new Error('Student repository not initialized');
+    }
+
     const studentToken = await this.generateStudentToken(studentData.local_id);
     const classToken = await this.generateClassToken(studentData.class_name);
     const attributesHash = this.computeAttributesHash(studentData);
 
-    const existing = await new Promise((resolve, reject) => {
-      this.db.get('SELECT student_token FROM students_local WHERE local_id = ?', [studentData.local_id], (err, row) => {
-        if (err) reject(err);
-        else resolve(row);
-      });
+    // Find existing student
+    const existing = await this.studentRepository.findOne({
+      where: { local_id: studentData.local_id }
     });
 
-    return new Promise((resolve, reject) => {
-      const sql = existing
-        ? `UPDATE students_local SET full_name = ?, class_token = ?, status = ?, effective_from = ?, effective_to = ?, attributes_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE student_token = ?`
-        : `INSERT INTO students_local (full_name, class_token, status, effective_from, effective_to, attributes_hash, student_token, local_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+    // Prepare student entity
+    const student = existing || new Student();
+    student.student_token = studentToken;
+    student.local_id = studentData.local_id;
+    student.full_name = studentData.full_name;
+    student.class_token = classToken;
+    student.status = studentData.status || 'active';
+    student.effective_from = studentData.effective_from;
+    student.effective_to = studentData.effective_to;
+    student.attributes_hash = attributesHash;
 
-      const params = existing
-        ? [
-            studentData.full_name,
-            classToken,
-            studentData.status || 'active',
-            studentData.effective_from,
-            studentData.effective_to,
-            attributesHash,
-            studentToken
-          ]
-        : [
-            studentData.full_name,
-            classToken,
-            studentData.status || 'active',
-            studentData.effective_from,
-            studentData.effective_to,
-            attributesHash,
-            studentToken,
-            studentData.local_id
-          ];
-      
-      this.db.run(sql, params, function(err) {
-        if (err) {
-          reject(err);
-        } else {
-          resolve({ studentToken, changes: this.changes, isNew: !existing });
-        }
-      });
-    });
+    // Save using repository
+    const result = await this.studentRepository.save(student);
+
+    return {
+      studentToken,
+      changes: 1, // For compatibility
+      isNew: !existing
+    };
   }
 
   /**
-   * Upsert class record
+   * Upsert class record using TypeORM
    */
   async upsertClass(classData) {
+    if (!this.classRepository) {
+      throw new Error('Class repository not initialized');
+    }
+
     const classToken = await this.generateClassToken(classData.class_name);
 
-    return new Promise((resolve, reject) => {
-      const sql = `
-        INSERT OR IGNORE INTO classes_local 
-        (class_token, class_name, year_group)
-        VALUES (?, ?, ?)
-      `;
-      
-      this.db.run(sql, [
-        classToken,
-        classData.class_name,
-        classData.year_group
-      ], function(err) {
-        if (err) {
-          reject(err);
-        } else {
-          resolve({ classToken, changes: this.changes });
-        }
-      });
+    // Try to find existing class
+    const existing = await this.classRepository.findOne({
+      where: { class_token: classToken }
     });
+
+    if (!existing) {
+      // Create new class entity
+      const classEntity = new Class();
+      classEntity.class_token = classToken;
+      classEntity.class_name = classData.class_name;
+      classEntity.year_group = classData.year_group;
+
+      // Save using repository
+      await this.classRepository.save(classEntity);
+      return { classToken, changes: 1 };
+    }
+
+    return { classToken, changes: 0 };
   }
 
   /**
-   * Get statistics
+   * Get statistics using TypeORM
    */
   async getStats() {
-    return new Promise((resolve, reject) => {
-      const queries = {
-        students: "SELECT COUNT(*) as count FROM students_local",
-        classes: "SELECT COUNT(*) as count FROM classes_local", 
-        attendance: "SELECT COUNT(*) as count FROM attendance_local",
-        activeStudents: "SELECT COUNT(*) as count FROM students_local WHERE status = 'active'",
-        pendingSync: "SELECT COUNT(*) as count FROM outbox WHERE synced_at IS NULL"
-      };
+    if (!this.studentRepository || !this.classRepository || !this.attendanceRepository || !this.outboxRepository) {
+      throw new Error('Repositories not initialized');
+    }
 
-      const stats = {};
-      let completed = 0;
-      const total = Object.keys(queries).length;
+    // Use Promise.all to execute all queries in parallel
+    const [
+      students,
+      classes,
+      attendance,
+      activeStudents,
+      pendingSync
+    ] = await Promise.all([
+      this.studentRepository.count(),
+      this.classRepository.count(),
+      this.attendanceRepository.count(),
+      this.studentRepository.count({
+        where: { status: 'active' }
+      }),
+      this.outboxRepository.count({
+        where: { synced_at: null }
+      })
+    ]);
 
-      Object.entries(queries).forEach(([key, sql]) => {
-        this.db.get(sql, (err, row) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          
-          stats[key] = row.count;
-          completed++;
-          
-          if (completed === total) {
-            resolve(stats);
-          }
-        });
-      });
-    });
+    return {
+      students,
+      classes,
+      attendance,
+      activeStudents,
+      pendingSync
+    };
   }
 
   /**
-   * Health check
+   * Check if connection is active and repositories are available
+   */
+  isConnected() {
+    return this.db?.isConnected;
+  }
+
+  /**
+   * Verify all repositories are initialized
+   */
+  checkRepositories() {
+    return !!(
+      this.studentRepository &&
+      this.classRepository &&
+      this.attendanceRepository &&
+      this.outboxRepository
+    );
+  }
+
+  /**
+   * Clean up resources and reset state
+   */
+  async cleanup() {
+    try {
+      await this.closeDatabase();
+      this.studentRepository = null;
+      this.classRepository = null;
+      this.attendanceRepository = null;
+      this.outboxRepository = null;
+    } catch (error) {
+      console.error('Error during cleanup:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Health check using TypeORM
    */
   async healthCheck() {
     const health = {
       status: 'healthy',
       saltExists: await fs.pathExists(this.saltPath),
-      dbExists: await fs.pathExists(this.dbPath),
-      dbConnected: !!this.db
+      dbExists: await fs.pathExists(this.dbPath) || await fs.pathExists(this.encryptedDbPath),
+      dbConnected: this.isConnected()
     };
 
-    if (!health.saltExists || !health.dbExists || !health.dbConnected) {
+    // Check if repositories are initialized
+    health.reposInitialized = this.checkRepositories();
+
+    // Test database query if connected
+    if (health.dbConnected) {
+      try {
+        await this.studentRepository.count();
+      } catch (error) {
+        health.status = 'unhealthy';
+        health.queryError = error.message;
+      }
+    }
+
+    if (!health.saltExists || !health.dbExists || !health.dbConnected || !health.reposInitialized) {
       health.status = 'unhealthy';
     }
 
@@ -539,105 +643,97 @@ class PrivacyEngine {
   }
 
   /**
-   * Get all students by class
+   * Get all students by class using TypeORM
    */
   async getStudentsByClass(className) {
+    if (!this.studentRepository || !this.classRepository) {
+      throw new Error('Repositories not initialized');
+    }
+
     const classToken = await this.generateClassToken(className);
-    
-    return new Promise((resolve, reject) => {
-      const sql = `
-        SELECT s.*, c.class_name 
-        FROM students_local s
-        JOIN classes_local c ON s.class_token = c.class_token
-        WHERE s.class_token = ? AND s.status = 'active'
-        ORDER BY s.full_name
-      `;
-      
-      this.db.all(sql, [classToken], (err, rows) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve(rows);
-        }
-      });
-    });
+
+    // Use QueryBuilder to join with classes
+    return this.studentRepository
+      .createQueryBuilder('student')
+      .leftJoinAndSelect('class', 'class', 'student.class_token = class.class_token')
+      .where('student.class_token = :classToken', { classToken })
+      .andWhere('student.status = :status', { status: 'active' })
+      .orderBy('student.full_name', 'ASC')
+      .getMany();
   }
 
   /**
-   * Record attendance
+   * Record attendance using TypeORM
    */
   async recordAttendance(attendanceData) {
-    return new Promise((resolve, reject) => {
-      const sql = `
-        INSERT OR REPLACE INTO attendance_local 
-        (student_token, att_date, period, status, reason_code, marked_by)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `;
-      
-      this.db.run(sql, [
-        attendanceData.student_token,
-        attendanceData.att_date,
-        attendanceData.period,
-        attendanceData.status,
-        attendanceData.reason_code,
-        attendanceData.marked_by
-      ], function(err) {
-        if (err) {
-          reject(err);
-        } else {
-          resolve({ id: this.lastID, changes: this.changes });
-        }
-      });
-    });
+    if (!this.attendanceRepository) {
+      throw new Error('Attendance repository not initialized');
+    }
+
+    // Create attendance entity
+    const attendance = new Attendance();
+    attendance.student_token = attendanceData.student_token;
+    attendance.att_date = attendanceData.att_date;
+    attendance.period = attendanceData.period;
+    attendance.status = attendanceData.status;
+    attendance.reason_code = attendanceData.reason_code;
+    attendance.marked_by = attendanceData.marked_by;
+
+    // Save using repository
+    const result = await this.attendanceRepository.save(attendance);
+
+    return { 
+      id: result.id,
+      changes: 1
+    };
   }
 
   /**
-   * Get attendance records by date
+   * Get attendance records by date using TypeORM
    */
   async getAttendanceByDate(date) {
-    return new Promise((resolve, reject) => {
-      const sql = `
-        SELECT 
-          s.local_id as student_id,
-          s.full_name as student_name,
-          a.status,
-          a.att_date as date,
-          a.period,
-          a.reason_code
-        FROM attendance_local a
-        JOIN students_local s ON a.student_token = s.student_token
-        WHERE a.att_date = ?
-        ORDER BY s.full_name, a.period
-      `;
-      
-      this.db.all(sql, [date], (err, rows) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve(rows);
-        }
-      });
-    });
+    if (!this.attendanceRepository) {
+      throw new Error('Attendance repository not initialized');
+    }
+
+    // Use QueryBuilder to join with students
+    const records = await this.attendanceRepository
+      .createQueryBuilder('attendance')
+      .leftJoinAndSelect('student', 'student', 'attendance.student_token = student.student_token')
+      .select([
+        'student.local_id as student_id',
+        'student.full_name as student_name',
+        'attendance.status as status',
+        'attendance.att_date as date',
+        'attendance.period as period',
+        'attendance.reason_code as reason_code'
+      ])
+      .where('attendance.att_date = :date', { date })
+      .orderBy('student.full_name', 'ASC')
+      .addOrderBy('attendance.period', 'ASC')
+      .getRawMany();
+
+    return records;
   }
 
   /**
-   * Add item to outbox for sync
+   * Add item to outbox for sync using TypeORM
    */
   async addToOutbox(type, payload) {
-    return new Promise((resolve, reject) => {
-      const sql = `
-        INSERT INTO outbox (type, payload)
-        VALUES (?, ?)
-      `;
-      
-      this.db.run(sql, [type, JSON.stringify(payload)], function(err) {
-        if (err) {
-          reject(err);
-        } else {
-          resolve({ id: this.lastID });
-        }
-      });
-    });
+    if (!this.outboxRepository) {
+      throw new Error('Outbox repository not initialized');
+    }
+
+    // Create outbox entity
+    const outbox = new Outbox();
+    outbox.type = type;
+    outbox.payload = JSON.stringify(payload);
+    outbox.attempts = 0;
+
+    // Save using repository
+    const result = await this.outboxRepository.save(outbox);
+
+    return { id: result.id };
   }
 }
 

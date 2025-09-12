@@ -1,11 +1,14 @@
 const fs = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
+const debug = require('debug')('attendance:audit-log');
 const QueryBuilder = require('../utils/QueryBuilder');
+
+const LOCK_FILE = '.audit.lock';
 
 /**
  * Audit Log Service
- * Implements comprehensive logging for sensitive operations with log rotation
+ * Implements comprehensive logging for sensitive operations with log rotation and encryption.
  */
 class AuditLogService {
   constructor(db, config = {}) {
@@ -17,32 +20,51 @@ class AuditLogService {
       encryptionKey: process.env.AUDIT_LOG_KEY,
       ...config
     };
+    this.rotationTimer = null;
+    this.isRotating = false;
+
+    if (!this.config.encryptionKey) {
+      throw new Error('AUDIT_LOG_KEY is not defined. Audit logging requires an encryption key.');
+    }
+    try {
+      const keyBytes = Buffer.from(this.config.encryptionKey, 'base64');
+      if (keyBytes.length !== 32) {
+        throw new Error('Encryption key must be a 32-byte, base64-encoded string.');
+      }
+    } catch (e) {
+      throw new Error('Invalid AUDIT_LOG_KEY. Must be a base64-encoded string.');
+    }
   }
 
   /**
-   * Initialize audit logging
+   * Initialize audit logging, create tables, and set up rotation.
    */
   async initialize() {
     await this.createAuditTable();
     await this.ensureLogDirectory();
-    await this.setupLogRotation();
+    this.setupScheduledTasks();
+    debug('AuditLogService initialized.');
   }
 
   /**
-   * Create audit log table
+   * Gracefully shut down the service, clearing any timers.
+   */
+  shutdown() {
+    if (this.rotationTimer) {
+      clearTimeout(this.rotationTimer);
+      this.rotationTimer = null;
+      debug('Audit log rotation task shut down.');
+    }
+  }
+
+  /**
+   * Create the audit_log table if it doesn't exist.
    */
   async createAuditTable() {
-    const query = new QueryBuilder()
-      .select('sqlite_master', ['COUNT(*) as count'])
-      .where({
-        'type': 'table',
-        'name': 'audit_log'
-      })
-      .build();
-
-    const { count } = await this.db.get(query.sql, query.params);
+    const { count } = await this.db.get("SELECT COUNT(*) as count FROM sqlite_master WHERE type='table' AND name='audit_log'");
 
     if (count === 0) {
+      debug('Creating audit_log table and indexes...');
       await this.db.run(`
         CREATE TABLE audit_log (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,26 +85,22 @@ class AuditLogService {
           FOREIGN KEY (school_id) REFERENCES schools_local(school_id)
         )
       `);
-
-      // Create indexes for efficient querying
       await this.db.run('CREATE INDEX idx_audit_timestamp ON audit_log(timestamp)');
-      await this.db.run('CREATE INDEX idx_audit_action ON audit_log(action)');
       await this.db.run('CREATE INDEX idx_audit_actor ON audit_log(actor_id, actor_type)');
-      await this.db.run('CREATE INDEX idx_audit_school ON audit_log(school_id)');
       await this.db.run('CREATE INDEX idx_audit_resource ON audit_log(resource_type, resource_id)');
-      await this.db.run('CREATE INDEX idx_audit_severity ON audit_log(severity)');
+      debug('audit_log table created.');
     }
   }
 
   /**
-   * Ensure log directory exists
+   * Ensure the log directory exists.
    */
   async ensureLogDirectory() {
     await fs.mkdir(this.config.logDirectory, { recursive: true });
   }
 
   /**
-   * Log an audit event
+   * Log an audit event to the database and encrypted file.
    */
   async log(event) {
     const {
@@ -102,10 +120,8 @@ class AuditLogService {
     } = event;
 
     try {
-      // Begin transaction
       await this.db.beginTransaction();
 
-      // Insert into database
       const query = new QueryBuilder()
         .insert('audit_log', {
           action,
@@ -126,7 +142,6 @@ class AuditLogService {
 
       const result = await this.db.run(query.sql, query.params);
 
-      // Write to encrypted file log
       await this.writeToFile({
         id: result.id,
         timestamp: new Date().toISOString(),
@@ -134,94 +149,90 @@ class AuditLogService {
       });
 
       await this.db.commitTransaction();
+      debug(`Logged event: ${action} by ${actorType}:${actorId}`);
 
-      // Check if rotation is needed
-      await this.checkRotation();
+      // Asynchronously check for rotation, no need to wait
+      this.checkRotation().catch(err => debug('Error during post-log rotation check:', err));
 
     } catch (error) {
+      debug('Error logging audit event, rolling back transaction:', error);
       await this.db.rollbackTransaction();
       throw error;
     }
   }
 
   /**
-   * Write log entry to encrypted file
+   * Write a log entry to an encrypted file.
    */
   async writeToFile(entry) {
-    const logFile = path.join(
-      this.config.logDirectory,
-      `audit-${new Date().toISOString().split('T')[0]}.log.enc`
-    );
-
+    const logFile = path.join(this.config.logDirectory, `audit-${new Date().toISOString().split('T')[0]}.log.enc`);
     const encryptedEntry = this.encrypt(JSON.stringify(entry));
-
     await fs.appendFile(logFile, encryptedEntry + '\n');
   }
 
   /**
-   * Encrypt log entry
+   * Encrypt data using AES-256-GCM.
    */
   encrypt(data) {
-    if (!this.config.encryptionKey) {
-      throw new Error('Audit log encryption key not configured');
-    }
-
     const iv = crypto.randomBytes(16);
-    const cipher = crypto.createCipheriv(
-      'aes-256-gcm',
-      Buffer.from(this.config.encryptionKey, 'base64'),
-      iv
-    );
-
-    const encrypted = Buffer.concat([
-      cipher.update(data, 'utf8'),
-      cipher.final()
-    ]);
-
+    const cipher = crypto.createCipheriv('aes-256-gcm', Buffer.from(this.config.encryptionKey, 'base64'), iv);
+    const encrypted = Buffer.concat([cipher.update(data, 'utf8'), cipher.final()]);
     const tag = cipher.getAuthTag();
-
-    return Buffer.concat([
-      iv,
-      tag,
-      encrypted
-    ]).toString('base64');
+    return Buffer.concat([iv, tag, encrypted]).toString('base64');
   }
 
   /**
-   * Decrypt log entry
+   * Decrypt data encrypted with AES-256-GCM.
    */
   decrypt(encryptedData) {
-    if (!this.config.encryptionKey) {
-      throw new Error('Audit log encryption key not configured');
-    }
-
     const data = Buffer.from(encryptedData, 'base64');
     const iv = data.slice(0, 16);
     const tag = data.slice(16, 32);
     const encrypted = data.slice(32);
-
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      Buffer.from(this.config.encryptionKey, 'base64'),
-      iv
-    );
-
+    const decipher = crypto.createDecipheriv('aes-256-gcm', Buffer.from(this.config.encryptionKey, 'base64'), iv);
     decipher.setAuthTag(tag);
-
-    return Buffer.concat([
-      decipher.update(encrypted),
-      decipher.final()
-    ]).toString('utf8');
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
   }
 
   /**
-   * Check if log rotation is needed
+   * Acquire a lock file to prevent concurrent rotation.
+   */
+  async acquireLock() {
+    const lockPath = path.join(this.config.logDirectory, LOCK_FILE);
+    try {
+      await fs.writeFile(lockPath, String(process.pid), { flag: 'wx' });
+      return true;
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        debug('Rotation lock already held.');
+      } else {
+        debug('Error acquiring rotation lock:', error);
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Release the lock file.
+   */
+  async releaseLock() {
+    const lockPath = path.join(this.config.logDirectory, LOCK_FILE);
+    try {
+      await fs.unlink(lockPath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        debug('Error releasing rotation lock:', error);
+      }
+    }
+  }
+
+  /**
+   * Check if log rotation is needed and perform it.
    */
   async checkRotation() {
-    const currentLogFile = path.join(
-      this.config.logDirectory,
-      `audit-${new Date().toISOString().split('T')[0]}.log.enc`
-    );
+    if (this.isRotating) return;
+
+    const currentLogFile = path.join(this.config.logDirectory, `audit-${new Date().toISOString().split('T')[0]}.log.enc`);
 
     try {
       const stats = await fs.stat(currentLogFile);
@@ -230,72 +241,100 @@ class AuditLogService {
       }
     } catch (error) {
       if (error.code !== 'ENOENT') {
-        throw error;
+        debug('Error checking log file stats:', error);
       }
     }
   }
 
   /**
-   * Rotate log file
+   * Rotate the specified log file.
    */
   async rotateLog(logFile) {
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const rotatedFile = logFile.replace('.log.enc', `.${timestamp}.log.enc`);
-    
-    await fs.rename(logFile, rotatedFile);
+    if (!(await this.acquireLock())) {
+      return;
+    }
+    this.isRotating = true;
+    debug(`Rotating log file: ${logFile}`);
+    try {
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const rotatedFile = logFile.replace('.log.enc', `.${timestamp}.log.enc`);
+      await fs.rename(logFile, rotatedFile);
+      debug(`Log file rotated to: ${rotatedFile}`);
+    } catch (error) {
+      debug('Error rotating log file:', error);
+    } finally {
+      await this.releaseLock();
+      this.isRotating = false;
+    }
   }
 
   /**
-   * Setup scheduled log rotation and cleanup
+   * Set up scheduled tasks for log rotation and cleanup using a robust timeout pattern.
    */
-  setupLogRotation() {
-    // Check for rotation every hour
-    setInterval(async () => {
+  setupScheduledTasks() {
+    const performTasks = async () => {
       try {
+        debug('Running scheduled audit log tasks...');
         await this.checkRotation();
         await this.cleanupOldLogs();
+        debug('Scheduled audit log tasks complete.');
       } catch (error) {
-        console.error('Log rotation error:', error);
+        debug('Error during scheduled log maintenance:', error);
+      } finally {
+        // Schedule the next run
+        this.rotationTimer = setTimeout(performTasks, 60 * 60 * 1000);
       }
-    }, 60 * 60 * 1000);
+    };
+    // Start the first task
+    this.rotationTimer = setTimeout(performTasks, 60 * 60 * 1000);
   }
 
   /**
-   * Clean up old logs
+   * Clean up old log files and database records.
    */
   async cleanupOldLogs() {
-    const retentionDate = new Date();
-    retentionDate.setDate(retentionDate.getDate() - this.config.retentionDays);
-
-    const files = await fs.readdir(this.config.logDirectory);
-    
-    for (const file of files) {
-      if (!file.endsWith('.log.enc')) continue;
-
-      const filePath = path.join(this.config.logDirectory, file);
-      const stats = await fs.stat(filePath);
-
-      if (stats.mtime < retentionDate) {
-        await fs.unlink(filePath);
-      }
+    if (!(await this.acquireLock())) {
+      return;
     }
+    debug('Starting cleanup of old logs...');
+    try {
+      const retentionDate = new Date();
+      retentionDate.setDate(retentionDate.getDate() - this.config.retentionDays);
 
-    // Clean up database records
-    const query = new QueryBuilder()
-      .delete('audit_log')
-      .where({
-        'timestamp': {
-          operator: '<',
-          value: retentionDate.toISOString()
+      // Cleanup old files
+      const files = await fs.readdir(this.config.logDirectory);
+      for (const file of files) {
+        if (!file.endsWith('.log.enc')) continue;
+        const filePath = path.join(this.config.logDirectory, file);
+        try {
+          const stats = await fs.stat(filePath);
+          if (stats.mtime < retentionDate) {
+            await fs.unlink(filePath);
+            debug(`Deleted old log file: ${file}`);
+          }
+        } catch (fileError) {
+          debug(`Could not process file ${file} for cleanup:`, fileError);
         }
-      })
-      .build();
+      }
 
-    await this.db.run(query.sql, query.params);
+      // Cleanup old database records
+      const query = new QueryBuilder()
+        .delete('audit_log')
+        .where({ 'timestamp': { operator: '<', value: retentionDate.toISOString() } })
+        .build();
+      const result = await this.db.run(query.sql, query.params);
+      if (result.changes > 0) {
+        debug(`Cleaned up ${result.changes} old audit records from the database.`);
+      }
+    } catch (error) {
+      debug('Error during log cleanup:', error);
+    } finally {
+      await this.releaseLock();
+    }
   }
 
   /**
-   * Search audit logs
+   * Search audit logs with pagination.
    */
   async search(filters, page = 1, limit = 50) {
     const offset = (page - 1) * limit;
@@ -320,7 +359,7 @@ class AuditLogService {
 
     return {
       rows,
-      total: parseInt(total),
+      total: parseInt(total, 10),
       page,
       pageSize: limit,
       totalPages: Math.ceil(total / limit)
@@ -328,31 +367,24 @@ class AuditLogService {
   }
 
   /**
-   * Get audit stats
+   * Get statistics about audit events.
    */
   async getStats(schoolId, fromDate, toDate) {
     const query = new QueryBuilder()
-      .select('audit_log', [
-        'action',
-        'severity',
-        'COUNT(*) as count',
-        "strftime('%Y-%m-%d', timestamp) as date"
-      ])
+      .select('audit_log', ['action', 'severity', 'COUNT(*) as count', "strftime('%Y-%m-%d', timestamp) as date"])
       .where({
         'school_id': schoolId,
-        'timestamp': {
-          operator: 'BETWEEN',
-          value: [fromDate, toDate]
-        }
+        'timestamp': { operator: 'BETWEEN', value: [fromDate, toDate] }
       })
+      .groupBy(['date', 'action', 'severity'])
       .orderBy(['date', 'action', 'severity'])
       .build();
 
-    return await this.db.all(query.sql, query.params);
+    return this.db.all(query.sql, query.params);
   }
 
   /**
-   * Export audit logs
+   * Export audit logs to a specified format.
    */
   async exportLogs(filters, format = 'json') {
     const query = new QueryBuilder()
@@ -366,27 +398,27 @@ class AuditLogService {
     if (format === 'csv') {
       return this.convertToCSV(rows);
     }
-
     return rows;
   }
 
   /**
-   * Convert logs to CSV format
+   * Convert an array of log objects to a CSV string.
    */
   convertToCSV(logs) {
     if (logs.length === 0) return '';
 
     const headers = Object.keys(logs[0]).join(',');
-    const rows = logs.map(log => {
-      return Object.values(log)
+    const rows = logs.map(log =>
+      Object.values(log)
         .map(value => {
-          if (typeof value === 'string' && value.includes(',')) {
-            return `"${value}"`;
+          const strValue = String(value == null ? '' : value);
+          if (strValue.includes(',')) {
+            return `"${strValue.replace(/"/g, '""')}"`;
           }
-          return value;
+          return strValue;
         })
-        .join(',');
-    });
+        .join(',')
+    );
 
     return [headers, ...rows].join('\n');
   }

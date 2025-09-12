@@ -1,5 +1,5 @@
 const nodemailer = require('nodemailer');
-const { WebClient } = require('@slack/web-api');
+const debug = require('debug')('attendance:alert-service');
 
 /**
  * Alert notification service
@@ -10,13 +10,14 @@ class AlertService {
             email: {
                 enabled: true,
                 host: process.env.SMTP_HOST,
-                port: parseInt(process.env.SMTP_PORT),
-                secure: true,
+                port: parseInt(process.env.SMTP_PORT || '587'),
+                secure: process.env.SMTP_SECURE !== 'false',
                 auth: {
                     user: process.env.SMTP_USER,
                     pass: process.env.SMTP_PASS
                 },
-                from: process.env.ALERT_FROM_EMAIL
+                from: process.env.ALERT_FROM_EMAIL,
+                to: process.env.ALERT_TO_EMAIL, // Added this line
             },
             slack: {
                 enabled: true,
@@ -24,12 +25,14 @@ class AlertService {
                 channel: process.env.SLACK_CHANNEL
             },
             throttle: {
-                period: 300000, // 5 minutes
-                maxAlerts: 10
+                period: parseInt(process.env.ALERT_THROTTLE_PERIOD || '300000'), // 5 minutes
+                maxAlerts: parseInt(process.env.ALERT_THROTTLE_MAX || '10')
             },
             ...options
         };
 
+        // Note: Alert throttling is in-memory and will be reset on application restart.
+        // For a more robust solution, consider a persistent store like Redis.
         this.alertCount = new Map();
         this.initializeClients();
     }
@@ -38,11 +41,11 @@ class AlertService {
      * Initialize notification clients
      */
     initializeClients() {
-        if (this.options.email.enabled) {
+        if (this.options.email.enabled && this.options.email.host) {
             this.emailClient = nodemailer.createTransport(this.options.email);
         }
 
-        if (this.options.slack.enabled) {
+        if (this.options.slack.enabled && this.options.slack.token) {
             this.slackClient = new WebClient(this.options.slack.token);
         }
     }
@@ -55,15 +58,21 @@ class AlertService {
         try {
             // Check throttling
             if (this.isThrottled(alert)) {
-                console.log('Alert throttled:', alert.name);
+                debug('Alert throttled:', alert.name);
                 return;
             }
 
             // Send notifications
-            await Promise.all([
+            const results = await Promise.allSettled([
                 this.sendEmailAlert(alert),
                 this.sendSlackAlert(alert)
             ]);
+
+            results.forEach(result => {
+                if (result.status === 'rejected') {
+                    console.error('Failed to send alert notification:', result.reason);
+                }
+            });
 
             // Update alert count
             this.updateAlertCount(alert);

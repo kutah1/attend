@@ -2,6 +2,8 @@ const express = require('express');
 const AuthService = require('../middleware/auth');
 const SupabaseService = require('../services/SupabaseService');
 const { apiRateLimit } = require('../middleware/security');
+const { body, validationResult, param } = require('express-validator');
+const debug = require('debug')('attendance:admin-routes');
 
 const router = express.Router();
 const authService = new AuthService();
@@ -14,6 +16,15 @@ const supabaseService = new SupabaseService();
 
 // Apply rate limiting
 router.use(apiRateLimit);
+
+// Middleware to handle validation results
+const handleValidationErrors = (req, res, next) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+        return res.status(400).json({ errors: errors.array() });
+    }
+    next();
+};
 
 /**
  * Get all schools with usage statistics
@@ -29,7 +40,7 @@ router.get('/schools', async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Error fetching schools:', error);
+    debug('Error fetching schools:', error);
     res.status(500).json({
       error: 'Failed to fetch schools',
       code: 'FETCH_SCHOOLS_ERROR',
@@ -41,24 +52,25 @@ router.get('/schools', async (req, res) => {
 /**
  * Get specific school details and usage
  */
-router.get('/schools/:schoolId', async (req, res) => {
+router.get('/schools/:schoolId', [
+    param('schoolId').isUUID().withMessage('Invalid school ID format'),
+    handleValidationErrors
+], async (req, res) => {
   try {
     const { schoolId } = req.params;
-    
-    // Validate UUID format
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(schoolId)) {
-      return res.status(400).json({
-        error: 'Invalid school ID format',
-        code: 'INVALID_SCHOOL_ID'
-      });
-    }
     
     const [school, usage] = await Promise.all([
       supabaseService.getSchool(schoolId),
       supabaseService.getSchoolUsage(schoolId)
     ]);
     
+    if (!school) {
+        return res.status(404).json({
+            error: 'School not found',
+            code: 'SCHOOL_NOT_FOUND'
+        });
+    }
+
     res.json({
       success: true,
       data: {
@@ -68,7 +80,7 @@ router.get('/schools/:schoolId', async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Error fetching school:', error);
+    debug('Error fetching school:', error);
     
     if (error.message.includes('not found')) {
       return res.status(404).json({
@@ -88,24 +100,15 @@ router.get('/schools/:schoolId', async (req, res) => {
 /**
  * Create new school
  */
-router.post('/schools', async (req, res) => {
+router.post('/schools', [
+    body('name').trim().notEmpty().withMessage('School name is required').isLength({ max: 100 }),
+    body('region').optional().trim(),
+    body('isPaid').isBoolean().toBoolean(),
+    body('trialDays').optional().isInt({ min: 1, max: 365 }).toInt(),
+    handleValidationErrors
+], async (req, res) => {
   try {
     const { name, region, isPaid, trialDays } = req.body;
-    
-    // Validate required fields
-    if (!name || typeof name !== 'string' || name.trim().length === 0) {
-      return res.status(400).json({
-        error: 'School name is required',
-        code: 'INVALID_SCHOOL_NAME'
-      });
-    }
-    
-    if (name.length > 100) {
-      return res.status(400).json({
-        error: 'School name too long (max 100 characters)',
-        code: 'SCHOOL_NAME_TOO_LONG'
-      });
-    }
     
     // Calculate trial expiry
     let trialExpiresAt = null;
@@ -115,9 +118,9 @@ router.post('/schools', async (req, res) => {
     }
     
     const schoolData = {
-      name: name.trim(),
-      region: region?.trim() || null,
-      isPaid: Boolean(isPaid),
+      name,
+      region: region || null,
+      isPaid,
       trialExpiresAt
     };
     
@@ -130,7 +133,7 @@ router.post('/schools', async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Error creating school:', error);
+    debug('Error creating school:', error);
     
     if (error.message.includes('duplicate') || error.message.includes('unique')) {
       return res.status(409).json({
@@ -150,19 +153,16 @@ router.post('/schools', async (req, res) => {
 /**
  * Update school status (trial extension, payment status)
  */
-router.put('/schools/:schoolId', async (req, res) => {
+router.put('/schools/:schoolId', [
+    param('schoolId').isUUID(),
+    body('isPaid').optional().isBoolean(),
+    body('trialExpiresAt').optional({ nullable: true }).isISO8601(),
+    body('statusReason').optional({ nullable: true }).trim(),
+    handleValidationErrors
+], async (req, res) => {
   try {
     const { schoolId } = req.params;
     const { isPaid, trialExpiresAt, statusReason } = req.body;
-    
-    // Validate UUID format
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(schoolId)) {
-      return res.status(400).json({
-        error: 'Invalid school ID format',
-        code: 'INVALID_SCHOOL_ID'
-      });
-    }
     
     const updates = {};
     
@@ -178,23 +178,12 @@ router.put('/schools/:schoolId', async (req, res) => {
     
     // Update trial expiry
     if (trialExpiresAt !== undefined) {
-      if (trialExpiresAt === null) {
-        updates.trial_expires_at = null;
-      } else {
-        const expiryDate = new Date(trialExpiresAt);
-        if (isNaN(expiryDate.getTime())) {
-          return res.status(400).json({
-            error: 'Invalid trial expiry date',
-            code: 'INVALID_TRIAL_DATE'
-          });
-        }
-        updates.trial_expires_at = expiryDate.toISOString();
-      }
+        updates.trial_expires_at = trialExpiresAt;
     }
     
     // Update status reason
     if (statusReason !== undefined) {
-      updates.status_reason = statusReason?.trim() || null;
+      updates.status_reason = statusReason;
     }
     
     if (Object.keys(updates).length === 0) {
@@ -213,7 +202,7 @@ router.put('/schools/:schoolId', async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Error updating school:', error);
+    debug('Error updating school:', error);
     
     if (error.message.includes('not found')) {
       return res.status(404).json({
@@ -233,31 +222,22 @@ router.put('/schools/:schoolId', async (req, res) => {
 /**
  * Extend trial for a school
  */
-router.post('/schools/:schoolId/extend-trial', async (req, res) => {
+router.post('/schools/:schoolId/extend-trial', [
+    param('schoolId').isUUID(),
+    body('days').isInt({ min: 1, max: 365 }).toInt(),
+    handleValidationErrors
+], async (req, res) => {
   try {
     const { schoolId } = req.params;
     const { days } = req.body;
     
-    // Validate inputs
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(schoolId)) {
-      return res.status(400).json({
-        error: 'Invalid school ID format',
-        code: 'INVALID_SCHOOL_ID'
-      });
-    }
-    
-    const extensionDays = parseInt(days);
-    if (isNaN(extensionDays) || extensionDays < 1 || extensionDays > 365) {
-      return res.status(400).json({
-        error: 'Extension days must be between 1 and 365',
-        code: 'INVALID_EXTENSION_DAYS'
-      });
-    }
-    
     // Get current school data
     const school = await supabaseService.getSchool(schoolId);
     
+    if (!school) {
+        return res.status(404).json({ error: 'School not found', code: 'SCHOOL_NOT_FOUND' });
+    }
+
     if (school.is_legit_customer) {
       return res.status(400).json({
         error: 'Cannot extend trial for paid customers',
@@ -267,11 +247,11 @@ router.post('/schools/:schoolId/extend-trial', async (req, res) => {
     
     // Calculate new expiry date
     const currentExpiry = school.trial_expires_at ? new Date(school.trial_expires_at) : new Date();
-    const newExpiry = new Date(Math.max(currentExpiry.getTime(), Date.now()) + extensionDays * 24 * 60 * 60 * 1000);
+    const newExpiry = new Date(Math.max(currentExpiry.getTime(), Date.now()) + days * 24 * 60 * 60 * 1000);
     
     const updates = {
       trial_expires_at: newExpiry.toISOString(),
-      status_reason: `Trial extended by ${extensionDays} days`
+      status_reason: `Trial extended by ${days} days`
     };
     
     const updatedSchool = await supabaseService.updateSchoolStatus(schoolId, updates);
@@ -279,11 +259,11 @@ router.post('/schools/:schoolId/extend-trial', async (req, res) => {
     res.json({
       success: true,
       data: updatedSchool,
-      message: `Trial extended by ${extensionDays} days until ${newExpiry.toDateString()}`
+      message: `Trial extended by ${days} days until ${newExpiry.toDateString()}`
     });
     
   } catch (error) {
-    console.error('Error extending trial:', error);
+    debug('Error extending trial:', error);
     
     if (error.message.includes('not found')) {
       return res.status(404).json({
@@ -303,39 +283,25 @@ router.post('/schools/:schoolId/extend-trial', async (req, res) => {
 /**
  * Create admin user for a school
  */
-router.post('/schools/:schoolId/admin', async (req, res) => {
+router.post('/schools/:schoolId/admin', [
+    param('schoolId').isUUID(),
+    body('email').isEmail().normalizeEmail(),
+    body('password').optional().isStrongPassword(),
+    body('fullName').optional().trim(),
+    handleValidationErrors
+], async (req, res) => {
   try {
     const { schoolId } = req.params;
     const { email, password, fullName } = req.body;
     
-    // Validate inputs
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(schoolId)) {
-      return res.status(400).json({
-        error: 'Invalid school ID format',
-        code: 'INVALID_SCHOOL_ID'
-      });
-    }
-    
-    if (!authService.isValidEmail(email)) {
-      return res.status(400).json({
-        error: 'Invalid email format',
-        code: 'INVALID_EMAIL'
-      });
-    }
-    
     // Generate password if not provided
     const userPassword = password || authService.generatePassword();
     
-    if (!authService.isValidPassword(userPassword)) {
-      return res.status(400).json({
-        error: 'Password must be at least 8 characters with uppercase, lowercase, and number',
-        code: 'INVALID_PASSWORD'
-      });
-    }
-    
     // Verify school exists
-    await supabaseService.getSchool(schoolId);
+    const school = await supabaseService.getSchool(schoolId);
+    if (!school) {
+        return res.status(404).json({ error: 'School not found', code: 'SCHOOL_NOT_FOUND' });
+    }
     
     // Create admin user
     const result = await authService.createSchoolAdmin(schoolId, {
@@ -359,7 +325,7 @@ router.post('/schools/:schoolId/admin', async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Error creating admin user:', error);
+    debug('Error creating admin user:', error);
     
     if (error.message.includes('not found')) {
       return res.status(404).json({
@@ -406,7 +372,7 @@ router.get('/stats', async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Error fetching stats:', error);
+    debug('Error fetching stats:', error);
     res.status(500).json({
       error: 'Failed to fetch statistics',
       code: 'FETCH_STATS_ERROR',
@@ -429,7 +395,7 @@ router.get('/test-connection', async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Connection test failed:', error);
+    debug('Connection test failed:', error);
     res.status(500).json({
       error: 'Connection test failed',
       code: 'CONNECTION_TEST_ERROR',

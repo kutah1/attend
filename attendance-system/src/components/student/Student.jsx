@@ -1,18 +1,29 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { enhancedApi } from '../../api/enhancedApi';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useApi } from '../../hooks/useApi';
 import { FiSearch, FiX, FiEdit, FiTrash2, FiPlus, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
+import LoadingSpinner from '../LoadingSpinner';
 
-const StudentFormModal = ({ isOpen, onClose, onSave, student, classes }) => {
-    const [formData, setFormData] = useState({});
+const StudentFormModal = ({ isOpen, onClose, onSave, student, classes, isLoading }) => {
+    const getInitialFormData = () => ({
+        name: '',
+        studentId: '',
+        grade: '',
+        gender: 'Other',
+        classIds: [],
+    });
+
+    const [formData, setFormData] = useState(getInitialFormData());
     const [formErrors, setFormErrors] = useState({});
 
     useEffect(() => {
-        if (student) {
-            setFormData({ ...student, classIds: student.classes?.map(c => c.id) || [] });
-        } else {
-            setFormData({ name: '', studentId: '', grade: '', gender: 'Other', classIds: [] });
+        if (isOpen) {
+            if (student) {
+                setFormData({ ...student, classIds: student.classes?.map(c => c.id) || [] });
+            } else {
+                setFormData(getInitialFormData());
+            }
+            setFormErrors({});
         }
-        setFormErrors({});
     }, [student, isOpen]);
 
     const validate = () => {
@@ -28,8 +39,10 @@ const StudentFormModal = ({ isOpen, onClose, onSave, student, classes }) => {
     const handleSave = async (e) => {
         e.preventDefault();
         if (!validate()) return;
-        await onSave(formData);
-        onClose();
+        const success = await onSave(formData);
+        if (success) {
+            onClose();
+        }
     };
 
     if (!isOpen) return null;
@@ -79,7 +92,7 @@ const StudentFormModal = ({ isOpen, onClose, onSave, student, classes }) => {
                     <div>
                         <label className="block text-sm font-medium text-gray-700">Classes</label>
                         <div className={`mt-2 grid grid-cols-2 md:grid-cols-3 gap-2 p-2 border rounded-md ${formErrors.classIds ? 'border-red-500' : 'border-gray-300'}`}>
-                            {classes.map(c => (
+                            {(classes || []).map(c => (
                                 <label key={c.id} className="flex items-center space-x-2 text-sm">
                                     <input type="checkbox" checked={formData.classIds.includes(c.id)} onChange={() => handleClassChange(c.id)} className="rounded" />
                                     <span>{c.name}</span>
@@ -90,7 +103,9 @@ const StudentFormModal = ({ isOpen, onClose, onSave, student, classes }) => {
                     </div>
                     <div className="flex justify-end space-x-3 pt-4">
                         <button type="button" onClick={onClose} className="px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300">Cancel</button>
-                        <button type="submit" className="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700">Save</button>
+                        <button type="submit" className="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700" disabled={isLoading}>
+                            {isLoading ? 'Saving...' : 'Save'}
+                        </button>
                     </div>
                 </form>
             </div>
@@ -99,31 +114,26 @@ const StudentFormModal = ({ isOpen, onClose, onSave, student, classes }) => {
 };
 
 const Student = () => {
-    const [students, setStudents] = useState([]);
-    const [classes, setClasses] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingStudent, setEditingStudent] = useState(null);
-    const [error, setError] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
 
-    const fetchAllData = useCallback(async () => {
-        try {
-            const [studentsResult, classesResult] = await Promise.all([
-                enhancedApi.getStudents(), 
-                enhancedApi.getClasses()
-            ]);
-            setStudents(studentsResult.success ? studentsResult.data : []);
-            setClasses(classesResult.success ? classesResult.data : []);
-        } catch (err) {
-            setError("Failed to load data. Please refresh the page.");
-        }
-    }, []);
+    // API Hooks
+    const { data: students, isLoading: studentsLoading, error: studentsError, call: fetchStudents } = useApi('getStudents');
+    const { data: classes, isLoading: classesLoading, error: classesError } = useApi('getClasses', { autoTrigger: true });
+    const { isLoading: isDeleting, error: deleteError, call: deleteStudentApi } = useApi('deleteStudent');
+    const { isLoading: isUpdating, error: updateError, call: updateStudentApi } = useApi('updateStudent');
+    const { isLoading: isAdding, error: addError, call: addStudentApi } = useApi('addStudent');
+
+    const isLoading = studentsLoading || classesLoading;
+    const mutationLoading = isDeleting || isUpdating || isAdding;
+    const error = studentsError || classesError || deleteError || updateError || addError;
 
     useEffect(() => {
-        fetchAllData();
-    }, [fetchAllData]);
+        fetchStudents();
+    }, [fetchStudents]);
 
     const handleAdd = () => {
         setEditingStudent(null);
@@ -137,40 +147,30 @@ const Student = () => {
 
     const handleDelete = async (studentId) => {
         if (window.confirm("Are you sure you want to delete this student?")) {
-            try {
-                const result = await enhancedApi.deleteStudent(studentId);
-                if (result.success) {
-                    fetchAllData(); // Re-fetch to update list
-                } else {
-                    setError(result.error || "Failed to delete student.");
-                }
-            } catch (err) {
-                setError("Failed to delete student.");
+            const result = await deleteStudentApi(studentId);
+            if (result.success) {
+                fetchStudents();
             }
         }
     };
 
     const handleSave = async (studentData) => {
-        try {
-            let result;
-            if (studentData.id) {
-                result = await enhancedApi.updateStudent(studentData.id, studentData);
-            } else {
-                result = await enhancedApi.addStudent(studentData);
-            }
-            
-            if (result.success) {
-                fetchAllData(); // Re-fetch to update list
-            } else {
-                setError(result.error || "Failed to save student.");
-            }
-        } catch (err) {
-            setError(`Failed to save student: ${err.message}`);
+        let result;
+        if (studentData.id) {
+            result = await updateStudentApi(studentData.id, studentData);
+        } else {
+            result = await addStudentApi(studentData);
         }
+        
+        if (result.success) {
+            fetchStudents();
+            return true;
+        }
+        return false;
     };
 
     const filteredStudents = useMemo(() => {
-        return students.filter(student =>
+        return (students || []).filter(student =>
             student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             student.studentId.toLowerCase().includes(searchTerm.toLowerCase())
         );
@@ -179,9 +179,13 @@ const Student = () => {
     const paginatedStudents = useMemo(() => {
         const startIndex = (currentPage - 1) * itemsPerPage;
         return filteredStudents.slice(startIndex, startIndex + itemsPerPage);
-    }, [filteredStudents, currentPage, itemsPerPage]);
+    }, [filteredStudents, currentPage]);
 
     const totalPages = Math.ceil(filteredStudents.length / itemsPerPage);
+
+    if (isLoading) {
+        return <LoadingSpinner />;
+    }
 
     return (
         <div className="p-4 sm:p-6 lg:p-8">
@@ -227,8 +231,8 @@ const Student = () => {
                                     {student.classes?.length > 2 && ` +${student.classes.length - 2} more`}
                                 </td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-4">
-                                    <button onClick={() => handleEdit(student)} className="text-indigo-600 hover:text-indigo-900"><FiEdit /></button>
-                                    <button onClick={() => handleDelete(student.id)} className="text-red-600 hover:text-red-900"><FiTrash2 /></button>
+                                    <button onClick={() => handleEdit(student)} className="text-indigo-600 hover:text-indigo-900" disabled={mutationLoading}><FiEdit /></button>
+                                    <button onClick={() => handleDelete(student.id)} className="text-red-600 hover:text-red-900" disabled={mutationLoading}><FiTrash2 /></button>
                                 </td>
                             </tr>
                         ))}
@@ -256,6 +260,7 @@ const Student = () => {
                 onSave={handleSave}
                 student={editingStudent}
                 classes={classes}
+                isLoading={mutationLoading}
             />
         </div>
     );

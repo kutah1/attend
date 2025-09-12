@@ -1,182 +1,157 @@
-const QueryBuilder = require('../utils/QueryBuilder');
+const { getRepository, Like, Between } = require('typeorm');
+const Student = require('../entities/Student');
+const Attendance = require('../entities/Attendance');
+const { SystemError } = require('../utils/errors');
 
 /**
- * Database operations with QueryBuilder
- * Provides safe, parameterized database operations using QueryBuilder
+ * Provides a data access layer for performing safe, parameterized database operations
+ * using TypeORM's repository pattern and QueryBuilder.
  */
 class SafeDatabaseOperations {
-  constructor(db) {
-    this.db = db;
-  }
-
   /**
-   * Get students by class with safe query building
+   * Get students by class using TypeORM's repository.
+   * @param {string} schoolId - The UUID of the school.
+   * @param {string} classToken - The token of the class.
+   * @returns {Promise<Student[]>}
    */
-  async getStudentsByClass(schoolId, className) {
-    const query = new QueryBuilder()
-      .select('students_local s', ['s.*', 'c.class_name'])
-      .join('classes_local c', {'s.class_token': 'c.class_token'})
-      .where({
-        's.school_id': schoolId,
-        's.class_token': className,
-        's.status': 'active'
-      })
-      .orderBy('s.full_name')
-      .build();
-
-    return await this.db.all(query.sql, query.params);
+  async getStudentsByClass(schoolId, classToken) {
+    try {
+      const studentRepo = getRepository(Student);
+      return await studentRepo.find({
+        where: {
+          school_id: schoolId,
+          class_token: classToken,
+          status: 'active',
+        },
+        relations: ['class'],
+        order: { full_name: 'ASC' },
+      });
+    } catch (error) {
+      throw new SystemError(`Failed to get students for class ${classToken}: ${error.message}`, 'DB_QUERY_FAILED', { originalError: error });
+    }
   }
 
   /**
-   * Get attendance records with safe query building
+   * Get attendance records with filtering using TypeORM's QueryBuilder for flexibility.
+   * @param {object} filters - An object containing filter criteria.
+   * @returns {Promise<Attendance[]>}
    */
   async getAttendanceRecords(filters) {
-    const query = new QueryBuilder()
-      .select('attendance_local a')
-      .join('students_local s', {
-        'a.school_id': 's.school_id',
-        'a.student_token': 's.student_token'
-      })
-      .where(filters)
-      .orderBy(['a.att_date DESC', 's.full_name'])
-      .build();
-
-    return await this.db.all(query.sql, query.params);
+    try {
+      const attendanceRepo = getRepository(Attendance);
+      const query = attendanceRepo.createQueryBuilder('attendance')
+        .leftJoinAndSelect('attendance.student', 'student')
+        .where(filters)
+        .orderBy('attendance.att_date', 'DESC')
+        .addOrderBy('student.full_name', 'ASC');
+      
+      return await query.getMany();
+    } catch (error) {
+      throw new SystemError(`Failed to get attendance records: ${error.message}`, 'DB_QUERY_FAILED', { originalError: error });
+    }
   }
 
   /**
-   * Insert student with safe query building
+   * Insert a new student record.
+   * @param {object} studentData - The data for the new student.
+   * @returns {Promise<Student>}
    */
   async insertStudent(studentData) {
-    const query = new QueryBuilder()
-      .insert('students_local', studentData)
-      .build();
-
-    return await this.db.run(query.sql, query.params);
+    try {
+      const studentRepo = getRepository(Student);
+      const newStudent = studentRepo.create(studentData);
+      return await studentRepo.save(newStudent);
+    } catch (error) {
+      throw new SystemError(`Failed to insert student: ${error.message}`, 'DB_INSERT_FAILED', { originalError: error });
+    }
   }
 
   /**
-   * Update student with safe query building
+   * Update an existing student record.
+   * @param {string} schoolId - The school's UUID.
+   * @param {string} studentToken - The student's token.
+   * @param {object} updates - The fields to update.
+   * @returns {Promise<import('typeorm').UpdateResult>}
    */
   async updateStudent(schoolId, studentToken, updates) {
-    const query = new QueryBuilder()
-      .update('students_local', updates)
-      .where({
-        'school_id': schoolId,
-        'student_token': studentToken
-      })
-      .build();
-
-    return await this.db.run(query.sql, query.params);
+    try {
+      const studentRepo = getRepository(Student);
+      return await studentRepo.update({ school_id: schoolId, student_token: studentToken }, updates);
+    } catch (error) {
+      throw new SystemError(`Failed to update student ${studentToken}: ${error.message}`, 'DB_UPDATE_FAILED', { originalError: error });
+    }
   }
 
   /**
-   * Search students with safe query building
+   * Search for students with pagination.
+   * @param {string} searchTerm - The term to search for in student names.
+   * @param {object} filters - Additional filtering criteria.
+   * @param {number} page - The page number for pagination.
+   * @param {number} limit - The number of results per page.
+   * @returns {Promise<{data: Student[], total: number}>}
    */
   async searchStudents(searchTerm, filters = {}, page = 1, limit = 20) {
-    const offset = (page - 1) * limit;
-    
-    const query = new QueryBuilder()
-      .select('students_local s', [
-        's.*',
-        'c.class_name',
-        '(SELECT COUNT(*) FROM attendance_local a WHERE a.student_token = s.student_token) as attendance_count'
-      ])
-      .join('classes_local c', {'s.class_token': 'c.class_token'})
-      .where({
-        ...filters,
-        's.full_name': { 
-          operator: 'LIKE', 
-          value: `%${QueryBuilder.escapeLikePattern(searchTerm)}%`
-        }
-      })
-      .orderBy('s.full_name')
-      .limit(limit)
-      .offset(offset)
-      .build();
-
-    const countQuery = new QueryBuilder()
-      .select('students_local s', ['COUNT(*) as total'])
-      .join('classes_local c', {'s.class_token': 'c.class_token'})
-      .where({
-        ...filters,
-        's.full_name': { 
-          operator: 'LIKE', 
-          value: `%${QueryBuilder.escapeLikePattern(searchTerm)}%`
-        }
-      })
-      .build();
-
-    const [rows, [{ total }]] = await Promise.all([
-      this.db.all(query.sql, query.params),
-      this.db.all(countQuery.sql, countQuery.params)
-    ]);
-
-    return {
-      rows,
-      total: parseInt(total),
-      page,
-      pageSize: limit,
-      totalPages: Math.ceil(total / limit)
-    };
+    try {
+      const studentRepo = getRepository(Student);
+      const [data, total] = await studentRepo.findAndCount({
+        where: {
+          ...filters,
+          full_name: Like(`%${searchTerm}%`),
+        },
+        relations: ['class'],
+        order: { full_name: 'ASC' },
+        skip: (page - 1) * limit,
+        take: limit,
+      });
+      return { data, total };
+    } catch (error) {
+      throw new SystemError(`Failed to search students: ${error.message}`, 'DB_QUERY_FAILED', { originalError: error });
+    }
   }
 
   /**
-   * Get aggregate statistics with safe query building
+   * Get aggregate attendance statistics.
+   * @param {string} schoolId - The school's UUID.
+   * @param {string} fromDate - The start date for the statistics.
+   * @param {string} toDate - The end date for the statistics.
+   * @returns {Promise<any[]>}
    */
   async getAggregateStats(schoolId, fromDate, toDate) {
-    const query = new QueryBuilder()
-      .select('attendance_local', [
-        'status',
-        'COUNT(*) as count',
-        "strftime('%Y-%m', att_date) as month"
-      ])
-      .where({
-        'school_id': schoolId,
-        'att_date': {
-          operator: 'BETWEEN',
-          value: [fromDate, toDate]
-        }
-      })
-      .orderBy(['month', 'status'])
-      .build();
-
-    return await this.db.all(query.sql, query.params);
+    try {
+      const attendanceRepo = getRepository(Attendance);
+      return await attendanceRepo.createQueryBuilder('attendance')
+        .select("strftime('%Y-%m', attendance.att_date)", "month")
+        .addSelect('attendance.status', 'status')
+        .addSelect('COUNT(*)', 'count')
+        .where({
+          school_id: schoolId,
+          att_date: Between(fromDate, toDate),
+        })
+        .groupBy('month, attendance.status')
+        .orderBy('month, attendance.status')
+        .getRawMany();
+    } catch (error) {
+      throw new SystemError(`Failed to get aggregate stats: ${error.message}`, 'DB_AGGREGATE_FAILED', { originalError: error });
+    }
   }
 
   /**
-   * Check for duplicate records with safe query building
+   * Delete records older than a given expiry date.
+   * @param {string} entityName - The name of the entity (e.g., 'Attendance').
+   * @param {string} dateColumn - The name of the date column to check.
+   * @param {string} expiryDate - The expiry date.
+   * @returns {Promise<import('typeorm').DeleteResult>}
    */
-  async checkDuplicates(schoolId, studentToken, date, period) {
-    const query = new QueryBuilder()
-      .select('attendance_local', ['COUNT(*) as count'])
-      .where({
-        'school_id': schoolId,
-        'student_token': studentToken,
-        'att_date': date,
-        'period': period
-      })
-      .build();
-
-    const result = await this.db.get(query.sql, query.params);
-    return result.count > 0;
-  }
-
-  /**
-   * Delete expired records with safe query building
-   */
-  async deleteExpiredRecords(expiryDate) {
-    const query = new QueryBuilder()
-      .delete('attendance_local')
-      .where({
-        'att_date': {
-          operator: '<',
-          value: expiryDate
-        }
-      })
-      .build();
-
-    return await this.db.run(query.sql, query.params);
+  async deleteExpiredRecords(entityName, dateColumn, expiryDate) {
+    try {
+      const repository = getRepository(entityName);
+      return await repository.createQueryBuilder()
+        .delete()
+        .where(`${dateColumn} < :expiryDate`, { expiryDate })
+        .execute();
+    } catch (error) {
+      throw new SystemError(`Failed to delete expired records from ${entityName}: ${error.message}`, 'DB_DELETE_FAILED', { originalError: error });
+    }
   }
 }
 

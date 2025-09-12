@@ -1,154 +1,161 @@
 const PrivacyEngine = require('../../privacy-engine/src/privacyEngine');
 const path = require('path');
+const debug = require('debug')('attendance:privacy-engine-manager');
+const { Mutex } = require('async-mutex');
 
-const dataDir = path.join(__dirname, '..', '..', 'data');
+class PrivacyEngineManagerError extends Error {
+    constructor(message, code, originalError = null) {
+        super(message);
+        this.name = 'PrivacyEngineManagerError';
+        this.code = code;
+        this.originalError = originalError;
+    }
+}
 
 /**
- * This manager ensures that a single instance of the PrivacyEngine is used throughout the application,
- * and it manages the global lock state of the database.
+ * Manages the lifecycle and state of the PrivacyEngine instance.
+ * Ensures a single, properly managed instance is used throughout the application.
  */
 class PrivacyEngineManager {
-    constructor() {
+    constructor(config = {}) {
+        const dataDir = config.dataDir || path.join(process.cwd(), 'data', 'privacy');
         this.engine = new PrivacyEngine(dataDir);
-        this._isInitialized = false;
-        this._isLocked = true; // Assume locked by default
-        this.currentPassword = null; // Store password in memory for auto-locking
-        this._isBusy = false; // Race condition prevention flag
+        this.isInitialized = false;
+        this.currentPassword = null; // In-memory cache of the password for auto-locking
+        this.mutex = new Mutex();
     }
 
+    /**
+     * Initialize the manager and the underlying Privacy Engine.
+     */
     async initialize() {
-        if (this._isInitialized) {
+        if (this.isInitialized) {
+            debug('Privacy Engine Manager already initialized.');
             return;
         }
         await this.engine.initialize();
-        this._isLocked = this.engine.isLocked;
-        this._isInitialized = true;
-        console.log(`Privacy Engine initialized. Locked state: ${this._isLocked}`);
+        this.isInitialized = true;
+        debug(`Privacy Engine Manager initialized. Locked state: ${this.engine.isLocked}`);
     }
 
+    /**
+     * Get the singleton instance of the Privacy Engine.
+     */
     getInstance() {
-        if (!this._isInitialized) {
-            throw new Error('PrivacyEngineManager has not been initialized.');
+        if (!this.isInitialized) {
+            throw new PrivacyEngineManagerError('PrivacyEngineManager has not been initialized.', 'NOT_INITIALIZED');
         }
         return this.engine;
     }
 
-    isLocked() {
-        return this._isLocked;
+    /**
+     * Perform an operation with a mutex to prevent race conditions on state changes.
+     */
+    async withLock(operation) {
+        const release = await this.mutex.acquire();
+        try {
+            return await operation();
+        } finally {
+            release();
+        }
     }
 
+    /**
+     * Unlock the privacy database.
+     */
     async unlock(password) {
-        if (this._isBusy) return { success: false, error: 'System is busy. Please try again.' };
-        this._isBusy = true;
-
-        if (!this._isLocked) {
-            this._isBusy = false;
-            return { success: true, message: 'Database is already unlocked.' };
-        }
-        try {
-            await this.engine.unlock(password);
-            this._isLocked = false;
-            this.currentPassword = password; // Cache the password
-            return { success: true, message: 'Database unlocked successfully.' };
-        } catch (error) {
-            return { success: false, error: error.message };
-        } finally {
-            this._isBusy = false;
-        }
-    }
-
-    async lock(password) {
-        if (this._isBusy) return { success: false, error: 'System is busy. Please try again.' };
-        this._isBusy = true;
-
-        if (this._isLocked) {
-            this._isBusy = false;
-            return { success: true, message: 'Database is already locked.' };
-        }
-        try {
-            // Before locking, we need to ensure the DB is connected if it was in-memory
-            if (!this.engine.db) {
-                throw new Error("Cannot lock an unconnected database.");
+        return this.withLock(async () => {
+            if (!this.engine.isLocked) {
+                return { success: true, message: 'Database is already unlocked.' };
             }
-            await this.engine.lock(password);
-            this._isLocked = true;
-            this.currentPassword = null; // Clear the cached password
-            return { success: true, message: 'Database locked successfully.' };
-        } catch (error) {
-            return { success: false, error: error.message };
-        } finally {
-            this._isBusy = false;
-        }
+            try {
+                await this.engine.unlock(password);
+                this.currentPassword = password; // Cache for emergency lock
+                debug('Database unlocked successfully.');
+                return { success: true, message: 'Database unlocked successfully.' };
+            } catch (error) {
+                debug('Failed to unlock database:', error);
+                throw new PrivacyEngineManagerError(`Unlock failed: ${error.message}`, 'UNLOCK_FAILED', error);
+            }
+        });
     }
-    
+
+    /**
+     * Lock the privacy database.
+     */
+    async lock() {
+        return this.withLock(async () => {
+            if (this.engine.isLocked) {
+                return { success: true, message: 'Database is already locked.' };
+            }
+            try {
+                await this.engine.lock();
+                this.currentPassword = null; // Clear cached password
+                debug('Database locked successfully.');
+                return { success: true, message: 'Database locked successfully.' };
+            } catch (error) {
+                debug('Failed to lock database:', error);
+                throw new PrivacyEngineManagerError(`Lock failed: ${error.message}`, 'LOCK_FAILED', error);
+            }
+        });
+    }
+
+    /**
+     * Get the current status of the privacy database.
+     */
     async getStatus() {
-        if (!this._isInitialized) {
+        if (!this.isInitialized) {
             await this.initialize();
         }
-
-        const unencryptedDbExists = await this.engine.fs.pathExists(this.engine.dbPath);
-        const encryptedDbExists = await this.engine.fs.pathExists(this.engine.encryptedDbPath);
-
-        if (!unencryptedDbExists && !encryptedDbExists) {
-            return 'NEEDS_INITIAL_SETUP';
-        }
-        if (unencryptedDbExists && !encryptedDbExists) {
-            return 'NEEDS_MIGRATION';
-        }
-        if (!this._isLocked) {
-            return 'UNLOCKED';
-        }
-        return 'LOCKED';
+        return this.engine.getDbStatus();
     }
 
+    /**
+     * Perform the initial setup of the database.
+     */
     async setupInitialDatabase(password) {
-        if (this._isBusy) return { success: false, error: 'System is busy. Please try again.' };
-        this._isBusy = true;
-
-        const status = await this.getStatus();
-        if (status !== 'NEEDS_INITIAL_SETUP') {
-            this._isBusy = false;
-            return { success: false, error: 'Database does not need initial setup.' };
-        }
-        try {
+        return this.withLock(async () => {
+            const status = await this.getStatus();
+            if (status !== 'NEEDS_INITIAL_SETUP') {
+                throw new PrivacyEngineManagerError('Database does not need initial setup.', 'INVALID_STATE');
+            }
             await this.engine.initializeAndEncryptFirstDatabase(password);
-            this._isLocked = true;
+            debug('Initial database created and encrypted.');
             return { success: true, message: 'Initial database created and encrypted successfully.' };
-        } catch (error) {
-            return { success: false, error: error.message };
-        } finally {
-            this._isBusy = false;
-        }
+        });
     }
 
+    /**
+     * Migrate an unencrypted database to an encrypted one.
+     */
     async migrateToEncrypted(password) {
-        if (this._isBusy) return { success: false, error: 'System is busy. Please try again.' };
-        this._isBusy = true;
-
-        const status = await this.getStatus();
-        if (status !== 'NEEDS_MIGRATION') {
-            this._isBusy = false;
-            return { success: false, error: 'Database does not need migration.' };
-        }
-        try {
+        return this.withLock(async () => {
+            const status = await this.getStatus();
+            if (status !== 'NEEDS_MIGRATION') {
+                throw new PrivacyEngineManagerError('Database does not need migration.', 'INVALID_STATE');
+            }
             await this.engine.migrateToEncrypted(password);
-            this._isLocked = true;
+            debug('Database migrated to encrypted format.');
             return { success: true, message: 'Database migrated to encrypted format successfully.' };
-        } catch (error) {
-            return { success: false, error: error.message };
-        } finally {
-            this._isBusy = false;
-        }
+        });
     }
 
+    /**
+     * Perform an emergency lock.
+     */
     async emergencyLock() {
-        if (this._isLocked || !this.currentPassword) {
-            console.log('Emergency lock not needed or not possible (no password cached).');
+        if (this.engine.isLocked) {
+            debug('Emergency lock not needed (already locked).');
             return;
         }
-        console.log('Performing emergency lock...');
-        await this.lock(this.currentPassword);
-        console.log('Emergency lock completed.');
+        debug('Performing emergency lock...');
+        try {
+            // Use the lock method without arguments, as the engine now handles the password internally
+            await this.lock();
+            debug('Emergency lock completed.');
+        } catch (error) {
+            debug('Emergency lock failed:', error);
+        }
     }
 }
 

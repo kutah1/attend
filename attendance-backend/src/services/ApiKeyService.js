@@ -1,5 +1,10 @@
 const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
+const debug = require('debug')('attendance:api-key-service');
+
+const KEY_ROTATION_INTERVAL = process.env.KEY_ROTATION_INTERVAL || 24 * 60 * 60 * 1000; // 24 hours
+const KEY_OVERLAP_PERIOD = process.env.KEY_OVERLAP_PERIOD || 1 * 60 * 60 * 1000; // 1 hour
+const KEY_PREFIX = 'att_';
 
 /**
  * Service for managing API key rotation and validation
@@ -9,8 +14,9 @@ class ApiKeyService {
   constructor(db) {
     this.db = db;
     this.keyCache = new Map();
-    this.rotationInterval = 24 * 60 * 60 * 1000; // 24 hours
-    this.overlapPeriod = 1 * 60 * 60 * 1000; // 1 hour
+    this.rotationInterval = KEY_ROTATION_INTERVAL;
+    this.overlapPeriod = KEY_OVERLAP_PERIOD;
+    this.rotationTimer = null;
   }
 
   /**
@@ -18,8 +24,9 @@ class ApiKeyService {
    */
   async initialize() {
     await this.createApiKeysTable();
-    await this.scheduleKeyRotation();
     await this.loadKeysIntoCache();
+    this.scheduleKeyRotation();
+    debug('ApiKeyService initialized.');
   }
 
   /**
@@ -51,30 +58,32 @@ class ApiKeyService {
   /**
    * Generate a new API key
    */
-  async generateApiKey(schoolId, description = '') {
-    const keyId = uuidv4();
+  async generateApiKey(schoolId, description = '', expiresAt = null) {
+    const keyId = KEY_PREFIX + uuidv4();
     const keySecret = crypto.randomBytes(32).toString('base64');
     const keyString = `${keyId}.${keySecret}`;
     const keyHash = this.hashApiKey(keySecret);
     
-    const expiresAt = new Date(Date.now() + this.rotationInterval);
+    const expiry = expiresAt || new Date(Date.now() + this.rotationInterval);
 
     await this.db.run(`
       INSERT INTO api_keys (id, key_hash, school_id, expires_at, description)
       VALUES (?, ?, ?, ?, ?)
-    `, [keyId, keyHash, schoolId, expiresAt.toISOString(), description]);
+    `, [keyId, keyHash, schoolId, expiry.toISOString(), description]);
 
     // Add to cache
     this.keyCache.set(keyId, {
       hash: keyHash,
       schoolId,
-      expiresAt: expiresAt.toISOString()
+      expiresAt: expiry.toISOString()
     });
+
+    debug(`Generated new API key ${keyId} for school ${schoolId}`);
 
     return {
       keyId,
       key: keyString,
-      expiresAt: expiresAt.toISOString()
+      expiresAt: expiry.toISOString()
     };
   }
 
@@ -85,33 +94,41 @@ class ApiKeyService {
     try {
       const [keyId, keySecret] = keyString.split('.');
       
+      if (!keyId || !keySecret || !keyId.startsWith(KEY_PREFIX)) {
+          return { isValid: false, reason: 'INVALID_KEY_FORMAT' };
+      }
+
       // Check cache first
       const cachedKey = this.keyCache.get(keyId);
       if (!cachedKey) {
+        debug(`Key ${keyId} not found in cache.`);
         return { isValid: false, reason: 'KEY_NOT_FOUND' };
       }
 
       // Verify key hash
       const keyHash = this.hashApiKey(keySecret);
-      if (keyHash !== cachedKey.hash) {
+      if (!crypto.timingSafeEqual(Buffer.from(keyHash), Buffer.from(cachedKey.hash))) {
+        debug(`Invalid key hash for ${keyId}`);
         return { isValid: false, reason: 'INVALID_KEY' };
       }
 
       // Check expiration
       if (new Date(cachedKey.expiresAt) < new Date()) {
+        debug(`Key ${keyId} expired at ${cachedKey.expiresAt}`);
         return { isValid: false, reason: 'KEY_EXPIRED' };
       }
 
-      // Update usage statistics
-      await this.updateKeyUsage(keyId);
+      // Update usage statistics asynchronously
+      this.updateKeyUsage(keyId).catch(err => debug('Error updating key usage:', err));
 
       return {
         isValid: true,
-        schoolId: cachedKey.schoolId
+        schoolId: cachedKey.schoolId,
+        keyId: keyId
       };
 
     } catch (error) {
-      console.error('API key validation error:', error);
+      debug('API key validation error:', error);
       return { isValid: false, reason: 'VALIDATION_ERROR' };
     }
   }
@@ -153,8 +170,10 @@ class ApiKeyService {
 
       await this.db.commitTransaction();
 
-      // Reload cache
-      await this.loadKeysIntoCache();
+      // Reload cache for this school
+      await this.loadKeysIntoCache(schoolId);
+
+      debug(`Rotated keys for school ${schoolId}. New key: ${newKey.keyId}`);
 
       return {
         newKey: newKey.key,
@@ -164,6 +183,7 @@ class ApiKeyService {
 
     } catch (error) {
       await this.db.rollbackTransaction();
+      debug(`Error rotating keys for school ${schoolId}:`, error);
       throw error;
     }
   }
@@ -171,10 +191,14 @@ class ApiKeyService {
   /**
    * Schedule automatic key rotation
    */
-  async scheduleKeyRotation() {
+  scheduleKeyRotation() {
+    if (this.rotationTimer) {
+        clearInterval(this.rotationTimer);
+    }
     // Check for schools needing rotation
-    setInterval(async () => {
+    this.rotationTimer = setInterval(async () => {
       try {
+        debug('Running scheduled key rotation check...');
         const schools = await this.db.all(`
           SELECT DISTINCT school_id 
           FROM api_keys 
@@ -186,7 +210,7 @@ class ApiKeyService {
           await this.rotateSchoolKeys(school_id);
         }
       } catch (error) {
-        console.error('Automatic key rotation failed:', error);
+        debug('Automatic key rotation failed:', error);
       }
     }, 60 * 60 * 1000); // Check every hour
   }
@@ -194,15 +218,24 @@ class ApiKeyService {
   /**
    * Load active keys into cache
    */
-  async loadKeysIntoCache() {
-    const activeKeys = await this.db.all(`
+  async loadKeysIntoCache(schoolId = null) {
+    let query = `
       SELECT id, key_hash, school_id, expires_at 
       FROM api_keys
       WHERE revoked_at IS NULL
         AND datetime(expires_at) > datetime('now')
-    `);
+    `;
+    const params = [];
+    if (schoolId) {
+        query += ' AND school_id = ?';
+        params.push(schoolId);
+    }
 
-    this.keyCache.clear();
+    const activeKeys = await this.db.all(query, params);
+
+    if (!schoolId) {
+        this.keyCache.clear();
+    }
     for (const key of activeKeys) {
       this.keyCache.set(key.id, {
         hash: key.key_hash,
@@ -210,6 +243,7 @@ class ApiKeyService {
         expiresAt: key.expires_at
       });
     }
+    debug(`Loaded ${activeKeys.length} keys into cache.`);
   }
 
   /**
@@ -225,6 +259,7 @@ class ApiKeyService {
 
     // Remove from cache
     this.keyCache.delete(keyId);
+    debug(`Revoked API key ${keyId}`);
   }
 
   /**
@@ -270,10 +305,25 @@ class ApiKeyService {
    * Hash an API key secret
    */
   hashApiKey(keySecret) {
+    const salt = process.env.API_KEY_SALT;
+    if (!salt) {
+        throw new Error('API_KEY_SALT environment variable is not set.');
+    }
     return crypto
-      .createHash('sha256')
+      .createHmac('sha256', salt)
       .update(keySecret)
       .digest('hex');
+  }
+
+  /**
+   * Clean up resources
+   */
+  shutdown() {
+      if (this.rotationTimer) {
+          clearInterval(this.rotationTimer);
+          this.rotationTimer = null;
+      }
+      debug('ApiKeyService shut down.');
   }
 }
 

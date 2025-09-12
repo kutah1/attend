@@ -1,9 +1,13 @@
 const crypto = require('crypto');
-const fs = require('fs').promises;
+const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
+const readline = require('readline');
 
 const randomBytes = promisify(crypto.randomBytes);
+const stat = promisify(fs.stat);
+const appendFile = promisify(fs.appendFile);
+const readdir = promisify(fs.readdir);
 
 class SecureAuditLog {
     constructor(options = {}) {
@@ -21,18 +25,24 @@ class SecureAuditLog {
 
     /**
      * Initialize the audit logging system
-     * @param {Buffer} encryptionKey - Key for encrypting sensitive log data
-     * @param {Buffer} hmacKey - Key for HMAC signatures
+     * @param {Buffer} encryptionKey - 32-byte key for AES-256-GCM
+     * @param {Buffer} hmacKey - Key for HMAC-SHA256
      */
     async initialize(encryptionKey, hmacKey) {
-        if (!Buffer.isBuffer(encryptionKey) || !Buffer.isBuffer(hmacKey)) {
-            throw new Error('Invalid keys provided');
+        if (!Buffer.isBuffer(encryptionKey) || encryptionKey.length !== 32) {
+            throw new Error('Invalid encryptionKey: Must be a 32-byte Buffer.');
+        }
+        if (!Buffer.isBuffer(hmacKey) || hmacKey.length < 32) {
+            throw new Error('Invalid hmacKey: Must be a Buffer of at least 32 bytes.');
         }
 
         this.options.encryptionKey = encryptionKey;
         this.options.hmacKey = hmacKey;
 
-        await fs.mkdir(this.options.logPath, { recursive: true });
+        if (!fs.existsSync(this.options.logPath)) {
+            fs.mkdirSync(this.options.logPath, { recursive: true });
+        }
+        
         await this.rotateLogIfNeeded();
     }
 
@@ -44,32 +54,34 @@ class SecureAuditLog {
      */
     async log(action, data, userId) {
         if (!this.options.encryptionKey || !this.options.hmacKey) {
-            throw new Error('Audit log not initialized');
+            throw new Error('Audit log not initialized. Call initialize() first.');
         }
 
         const timestamp = new Date().toISOString();
+        const encryptedData = await this.encryptSensitiveData(data);
+        
         const logEntry = {
             timestamp,
             action,
             userId,
-            data: await this.encryptSensitiveData(data)
+            data: encryptedData
         };
 
-        // Add HMAC signature
         const hmac = crypto.createHmac('sha256', this.options.hmacKey);
         hmac.update(JSON.stringify(logEntry));
-        logEntry.signature = hmac.digest('hex');
+        const signature = hmac.digest('hex');
 
-        await this.writeLogEntry(logEntry);
+        const finalEntry = { ...logEntry, signature };
+        await this.writeLogEntry(finalEntry);
     }
 
     /**
      * Encrypt sensitive data in log entries
      * @param {Object} data - Data to encrypt
-     * @returns {Object} Encrypted data
+     * @returns {Object} Encrypted data object
      */
     async encryptSensitiveData(data) {
-        const iv = await randomBytes(16);
+        const iv = await randomBytes(12); // 12 bytes for GCM is recommended
         const cipher = crypto.createCipheriv('aes-256-gcm', this.options.encryptionKey, iv);
         
         let encrypted = cipher.update(JSON.stringify(data), 'utf8', 'base64');
@@ -87,17 +99,22 @@ class SecureAuditLog {
      * @param {Object} encryptedData - Encrypted data object
      * @returns {Object} Decrypted data
      */
-    async decryptSensitiveData(encryptedData) {
-        const iv = Buffer.from(encryptedData.iv, 'base64');
-        const tag = Buffer.from(encryptedData.tag, 'base64');
-        
-        const decipher = crypto.createDecipheriv('aes-256-gcm', this.options.encryptionKey, iv);
-        decipher.setAuthTag(tag);
-        
-        let decrypted = decipher.update(encryptedData.encrypted, 'base64', 'utf8');
-        decrypted += decipher.final('utf8');
-        
-        return JSON.parse(decrypted);
+    decryptSensitiveData(encryptedData) {
+        try {
+            const iv = Buffer.from(encryptedData.iv, 'base64');
+            const tag = Buffer.from(encryptedData.tag, 'base64');
+            
+            const decipher = crypto.createDecipheriv('aes-256-gcm', this.options.encryptionKey, iv);
+            decipher.setAuthTag(tag);
+            
+            let decrypted = decipher.update(encryptedData.encrypted, 'base64', 'utf8');
+            decrypted += decipher.final('utf8');
+            
+            return JSON.parse(decrypted);
+        } catch (error) {
+            console.error("Decryption failed:", error);
+            throw new Error("Failed to decrypt log data. It may be corrupted or tampered with.");
+        }
     }
 
     /**
@@ -108,38 +125,53 @@ class SecureAuditLog {
         await this.rotateLogIfNeeded();
         
         const serializedEntry = JSON.stringify(entry) + '\n';
-        await fs.appendFile(this.currentLogFile, serializedEntry, 'utf8');
+        await appendFile(this.currentLogFile, serializedEntry, 'utf8');
         this.currentLogSize += Buffer.byteLength(serializedEntry);
     }
 
     /**
-     * Rotate log file if size threshold is reached
+     * Rotate log file if size threshold is reached or file doesn't exist.
      */
     async rotateLogIfNeeded() {
-        if (!this.currentLogFile || this.currentLogSize >= this.options.rotationSize) {
+        const fileExists = this.currentLogFile && fs.existsSync(this.currentLogFile);
+        if (!fileExists || this.currentLogSize >= this.options.rotationSize) {
             const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-            this.currentLogFile = path.join(this.options.logPath, `audit-${timestamp}.log`);
+            const newLogFile = path.join(this.options.logPath, `audit-${timestamp}-${crypto.randomBytes(4).toString('hex')}.log`);
+            
+            this.currentLogFile = newLogFile;
             this.currentLogSize = 0;
+            await appendFile(newLogFile, '', 'utf8'); // Create the file
         }
     }
 
     /**
-     * Verify the integrity of a log file
-     * @param {string} logFile - Path to log file
+     * Verify the integrity of a single log file using a streaming approach.
+     * @param {string} logFile - Path to the log file
      * @returns {Promise<boolean>} True if log file integrity is verified
      */
     async verifyLogIntegrity(logFile) {
-        const content = await fs.readFile(logFile, 'utf8');
-        const entries = content.trim().split('\n').map(line => JSON.parse(line));
-        
-        for (const entry of entries) {
-            const { signature, ...entryData } = entry;
-            const hmac = crypto.createHmac('sha256', this.options.hmacKey);
-            hmac.update(JSON.stringify(entryData));
-            const computedSignature = hmac.digest('hex');
-            
-            if (computedSignature !== signature) {
-                return false;
+        const fileStream = fs.createReadStream(logFile);
+        const rl = readline.createInterface({
+            input: fileStream,
+            crlfDelay: Infinity
+        });
+
+        for await (const line of rl) {
+            try {
+                const entry = JSON.parse(line);
+                const { signature, ...entryData } = entry;
+                if (!signature) return false; // Entry is incomplete or corrupt
+
+                const hmac = crypto.createHmac('sha256', this.options.hmacKey);
+                hmac.update(JSON.stringify(entryData));
+                const computedSignature = hmac.digest('hex');
+                
+                if (computedSignature !== signature) {
+                    return false; // Integrity check failed
+                }
+            } catch (e) {
+                console.error(`Failed to parse log line in ${logFile}:`, line);
+                return false; // Corrupted line
             }
         }
         
@@ -147,25 +179,33 @@ class SecureAuditLog {
     }
 
     /**
-     * Search audit logs with optional filters
-     * @param {Object} filters - Search filters (date range, action, userId)
+     * Search audit logs with optional filters using a streaming approach.
+     * @param {Object} filters - Search filters (startDate, endDate, action, userId, includeSensitive)
      * @returns {Promise<Array>} Matching log entries
      */
     async searchLogs(filters = {}) {
-        const logFiles = await fs.readdir(this.options.logPath);
+        const logFiles = await readdir(this.options.logPath);
         const results = [];
 
-        for (const file of logFiles) {
-            const content = await fs.readFile(path.join(this.options.logPath, file), 'utf8');
-            const entries = content.trim().split('\n').map(line => JSON.parse(line));
+        for (const file of logFiles.sort()) { // Process logs in chronological order
+            const filePath = path.join(this.options.logPath, file);
+            const fileStream = fs.createReadStream(filePath);
+            const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
 
-            for (const entry of entries) {
-                if (this.matchesFilters(entry, filters)) {
-                    // Decrypt sensitive data if requested
-                    if (filters.includeSensitive) {
-                        entry.data = await this.decryptSensitiveData(entry.data);
+            for await (const line of rl) {
+                try {
+                    const entry = JSON.parse(line);
+                    if (this.matchesFilters(entry, filters)) {
+                        if (filters.includeSensitive) {
+                            entry.data = this.decryptSensitiveData(entry.data);
+                        } else {
+                            delete entry.data; // Remove encrypted data if not requested
+                        }
+                        results.push(entry);
                     }
-                    results.push(entry);
+                } catch (e) {
+                    // Ignore corrupted lines during search, but maybe log this issue
+                    console.warn(`Skipping corrupted log line in ${file}:`, line);
                 }
             }
         }
@@ -180,10 +220,11 @@ class SecureAuditLog {
      * @returns {boolean} True if entry matches filters
      */
     matchesFilters(entry, filters) {
-        if (filters.startDate && new Date(entry.timestamp) < new Date(filters.startDate)) {
+        const entryTimestamp = new Date(entry.timestamp);
+        if (filters.startDate && entryTimestamp < new Date(filters.startDate)) {
             return false;
         }
-        if (filters.endDate && new Date(entry.timestamp) > new Date(filters.endDate)) {
+        if (filters.endDate && entryTimestamp > new Date(filters.endDate)) {
             return false;
         }
         if (filters.action && entry.action !== filters.action) {
@@ -196,4 +237,4 @@ class SecureAuditLog {
     }
 }
 
-module.exports = new SecureAuditLog();
+module.exports = SecureAuditLog;

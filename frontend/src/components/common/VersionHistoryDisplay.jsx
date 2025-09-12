@@ -14,7 +14,7 @@ import {
 } from '@mui/material';
 import HistoryIcon from '@mui/icons-material/History';
 import { format } from 'date-fns';
-import { useApi } from '../../hooks/useApi';
+import useApi from '../../hooks/useApi';
 
 /**
  * Component to display version history for any entity

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useApi } from '../../hooks/useApi';
+import useApi from '../../hooks/useApi';
 import { FiSearch, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
 import LoadingSpinner from '../LoadingSpinner';
 

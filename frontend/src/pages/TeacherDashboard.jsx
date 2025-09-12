@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { useApi } from '../hooks/useApi';
+import useApi from '../hooks/useApi';
 import { getTodayDateString } from '../utils/date';
 import { enhancedApi } from '../api/enhancedApi'; // Keep for combined call
 

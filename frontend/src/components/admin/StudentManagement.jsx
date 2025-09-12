@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useApi } from '../../hooks/useApi';
+import useApi from '../../hooks/useApi';
 
 const StudentManagement = () => {
     // API Hooks

@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { FiUsers, FiUserCheck, FiUserX, FiClock, FiTrendingUp } from 'react-icons/fi';
 import { FaChalkboardTeacher } from "react-icons/fa";
-import { useApi } from '../../hooks/useApi';
+import useApi from '../../hooks/useApi';
 import LoadingSpinner from '../LoadingSpinner';
 
 const COLORS = {

@@ -5,7 +5,7 @@ import {
 } from 'recharts';
 import { FiUsers, FiUserCheck, FiUserX, FiClock, FiTrendingUp, FiTrendingDown, FiCalendar } from 'react-icons/fi';
 import { FaChalkboardTeacher, FaGraduationCap } from "react-icons/fa";
-import { useApi } from '../../hooks/useApi';
+import useApi from '../../hooks/useApi';
 import LoadingSpinner from '../LoadingSpinner';
 
 // Professional Color Palette

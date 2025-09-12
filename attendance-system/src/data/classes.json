@@ -1,9 +1,0 @@
-[
-  { "id": "101", "name": "Math 101", "grade": "9", "teacherId": "2" },
-  { "id": "102", "name": "Physics 101", "grade": "9", "teacherId": "3" },
-  { "id": "103", "name": "English 101", "grade": "9", "teacherId": null },
-  { "id": "201", "name": "History 202", "grade": "10", "teacherId": null },
-  { "id": "202", "name": "Geography 202", "grade": "10", "teacherId": null },
-  { "id": "301", "name": "Chemistry 301", "grade": "11", "teacherId": "3" },
-  { "id": "302", "name": "Biology 301", "grade": "11", "teacherId": null }
-]

@@ -52,12 +52,7 @@ class BruteForceProtection {
         });
         this.redis.on('reconnecting', () => debug('Reconnecting to Redis...'));
 
-        // Promisify only the commands we need
-        this.getAsync = promisify(this.redis.get).bind(this.redis);
-        this.setExAsync = promisify(this.redis.setex).bind(this.redis);
-        this.incrAsync = promisify(this.redis.incr).bind(this.redis);
-        this.expireAsync = promisify(this.redis.expire).bind(this.redis);
-        this.delAsync = promisify(this.redis.del).bind(this.redis);
+        // No need to promisify manually, node-redis v4+ returns promises by default.
     }
 
     /**
@@ -84,7 +79,7 @@ class BruteForceProtection {
     async isLocked(identifier, type = 'user') {
         if (!this.isReady) return false;
         const key = this.getKey(`attempts:${type}`, identifier);
-        const attempts = await this.getAsync(key);
+        const attempts = await this.redis.get(key);
         return attempts && parseInt(attempts, 10) >= this.config.maxAttemptsPerUser;
     }
 
@@ -120,9 +115,9 @@ class BruteForceProtection {
      * Atomically increment a counter and set its expiry on the first increment.
      */
     async incrementCounter(key, expiry) {
-        const attempts = await this.incrAsync(key);
+        const attempts = await this.redis.incr(key);
         if (attempts === 1) {
-            await this.expireAsync(key, expiry);
+            await this.redis.expire(key, expiry);
         }
         return attempts;
     }
@@ -133,7 +128,7 @@ class BruteForceProtection {
     async lockAccount(identifier, type = 'user') {
         if (!this.isReady) return;
         const key = this.getKey(`attempts:${type}`, identifier);
-        await this.setExAsync(key, this.config.lockoutDuration, String(this.config.maxAttemptsPerUser));
+        await this.redis.setEx(key, this.config.lockoutDuration, String(this.config.maxAttemptsPerUser));
         debug(`Account locked: ${type}:${identifier}`);
     }
 
@@ -143,7 +138,7 @@ class BruteForceProtection {
     async resetAttempts(identifier, type = 'user') {
         if (!this.isReady) return;
         const key = this.getKey(`attempts:${type}`, identifier);
-        await this.delAsync(key);
+        await this.redis.del(key);
         debug(`Attempts reset for: ${type}:${identifier}`);
     }
 

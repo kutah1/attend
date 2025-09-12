@@ -16,23 +16,6 @@ const validate = require('validate.js');
  * 
  * Uses TypeORM for data access and management with support for 
  * database encryption and secure operations.
- */uire('crypto');
-const path = require('path');
-const fs = require('fs-extra');
-const { createConnection, getConnection, Connection } = require('typeorm');
-const DatabaseManager = require('./DatabaseManager');
-const Student = require('./entities/Student');
-const Class = require('./entities/Class');
-const Attendance = require('./entities/Attendance');
-const Outbox = require('./entities/Outbox');
-
-/**
- * Privacy Engine - Core tokenization and local storage system
- * Handles per-school salt generation, deterministic tokenization,
- * and local SQLite database management with TypeORM for PII protection
- * 
- * Uses TypeORM for data access and management with support for 
- * database encryption and secure operations.
  */
 class PrivacyEngine {
   constructor(dataDir = './data') {

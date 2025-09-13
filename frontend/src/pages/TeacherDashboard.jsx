@@ -1,432 +1,219 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { useAuth } from '../contexts/AuthContext';
-import useApi from '../hooks/useApi';
-import { getTodayDateString } from '../utils/date';
-import { enhancedApi } from '../api/enhancedApi'; // Keep for combined call
+import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuthStore } from '../store/authStore';
+import { 
+  Users, 
+  Calendar,
+  CheckCircle,
+  XCircle,
+  Clock,
+  Bell,
+  BookOpen,
+  LogOut,
+  GraduationCap
+} from 'lucide-react';
 
 const TeacherDashboard = () => {
-    const { user, logout } = useAuth();
-    
-    // Local state for UI controls
-    const [selectedClass, setSelectedClass] = useState('');
-    const [selectedSession, setSelectedSession] = useState('');
-    const [selectedDate, setSelectedDate] = useState(getTodayDateString());
-    const [localStudents, setLocalStudents] = useState([]);
-    
-    // API Hooks
-    const { data: classes = [], error: classesError, call: fetchClasses } = useApi('getClasses');
-    const { data: sessions = [], error: sessionsError, call: fetchSessions } = useApi('getSessions');
-    const { 
-        data: attendanceData, 
-        error: attendanceError, 
-        isLoading: attendanceIsLoading, 
-        call: fetchAttendanceAndStudents 
-    } = useApi();
-    
-    const { 
-        error: saveError, 
-        success: saveSuccess,
-        isLoading: isSaving,
-        call: saveAttendance 
-    } = useApi('upsertAttendance');
+  const { user, logout } = useAuthStore();
+  const navigate = useNavigate();
 
-    // Initial data loading for dropdowns
-    useEffect(() => {
-        if (user?.id) {
-            fetchClasses({ teacherId: user.id });
-        }
-        fetchSessions();
-    }, [user, fetchClasses, fetchSessions]);
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
 
-    // Set default selections once classes/sessions are loaded
-    useEffect(() => {
-        if (classes.length > 0 && !selectedClass) {
-            setSelectedClass(classes[0].id);
-        }
-    }, [classes, selectedClass]);
+  const todaysClasses = [
+    { id: 1, name: 'Class 5A', subject: 'Mathematics', time: '9:00 AM - 10:00 AM', room: 'Room 101', students: 32 },
+    { id: 2, name: 'Class 5B', subject: 'Mathematics', time: '11:00 AM - 12:00 PM', room: 'Room 102', students: 28 },
+    { id: 3, name: 'Class 6A', subject: 'Mathematics', time: '2:00 PM - 3:00 PM', room: 'Room 101', students: 30 }
+  ];
 
-    useEffect(() => {
-        if (sessions.length > 0 && !selectedSession) {
-            setSelectedSession(sessions[0].id);
-        }
-    }, [sessions, selectedSession]);
+  const attendanceStats = [
+    { title: 'Present Today', value: '87', icon: CheckCircle, color: 'text-green-600', bg: 'bg-green-50' },
+    { title: 'Absent Today', value: '5', icon: XCircle, color: 'text-red-600', bg: 'bg-red-50' },
+    { title: 'Excused Today', value: '3', icon: Clock, color: 'text-orange-600', bg: 'bg-orange-50' },
+    { title: 'Total Students', value: '95', icon: Users, color: 'text-blue-600', bg: 'bg-blue-50' }
+  ];
 
-    // Combined fetch for students and their attendance records
-    const loadStudentsAndAttendance = async () => {
-        if (!selectedClass || !selectedSession) return;
+  const recentAttendance = [
+    { class: 'Class 5A', date: 'Today', present: 30, absent: 2, excused: 0 },
+    { class: 'Class 5B', date: 'Today', present: 26, absent: 1, excused: 1 },
+    { class: 'Class 6A', date: 'Yesterday', present: 28, absent: 2, excused: 0 }
+  ];
 
-        // The 'call' function from useApi can execute any promise
-        await fetchAttendanceAndStudents(async () => {
-            const [studentRes, attendanceRes] = await Promise.all([
-                enhancedApi.getStudents({ classId: selectedClass }),
-                enhancedApi.getAttendance({ classId: selectedClass, date: selectedDate, session: selectedSession })
-            ]);
-            
-            // Assuming success, otherwise enhancedApi would throw
-            const studentData = studentRes.data;
-            const attendanceData = attendanceRes.data;
-
-            const attendanceMap = new Map(attendanceData.map(att => [att.student_id, att]));
-            
-            return studentData.map(student => ({
-                ...student,
-                status: attendanceMap.get(student.id)?.status || 'unmarked',
-                notes: attendanceMap.get(student.id)?.notes || ''
-            }));
-        });
-    };
-    
-    // Effect to trigger data loading when selections change
-    useEffect(() => {
-        loadStudentsAndAttendance();
-    }, [selectedClass, selectedSession, selectedDate]);
-
-    // Update local student state when data is fetched
-    useEffect(() => {
-        if (attendanceData) {
-            setLocalStudents(attendanceData);
-        }
-    }, [attendanceData]);
-
-    const handleStatusChange = (studentId, status) => {
-        setLocalStudents(prev => 
-            prev.map(student => 
-                student.id === studentId ? { ...student, status } : student
-            )
-        );
-    };
-
-    const handleNotesChange = (studentId, notes) => {
-        setLocalStudents(prev => 
-            prev.map(student => 
-                student.id === studentId ? { ...student, notes } : student
-            )
-        );
-    };
-
-    const handleSaveAttendance = async () => {
-        const attendanceRecords = localStudents
-            .filter(student => student.status !== 'unmarked')
-            .map(student => ({
-                student_id: student.id,
-                class_id: selectedClass,
-                date: selectedDate,
-                session_id: selectedSession,
-                status: student.status,
-                notes: student.notes
-            }));
-
-        if (attendanceRecords.length === 0) {
-            // Maybe set an error state here if desired
-            return;
-        }
-        
-        await saveAttendance(attendanceRecords);
-    };
-    
-    const combinedError = classesError || sessionsError || attendanceError || saveError;
-
-    const presentCount = useMemo(() => localStudents.filter(s => s.status === 'present').length, [localStudents]);
-    const absentCount = useMemo(() => localStudents.filter(s => s.status === 'absent').length, [localStudents]);
-    const lateCount = useMemo(() => localStudents.filter(s => s.status === 'late').length, [localStudents]);
-
-    return (
-        <div className="min-h-screen bg-gray-50">
-            {/* Header */}
-            <div className="bg-white shadow">
-                <div className="px-4 sm:px-6 lg:px-8">
-                    <div className="flex justify-between items-center py-6">
-                        <h1 className="text-2xl font-bold text-gray-900">Teacher Dashboard</h1>
-                        <div className="flex items-center space-x-4">
-                            <span className="text-gray-700">Welcome, {user?.email}</span>
-                            <button
-                                onClick={logout}
-                                className="bg-red-600 text-white px-4 py-2 rounded-md hover:bg-red-700"
-                            >
-                                Logout
-                            </button>
-                        </div>
-                    </div>
-                </div>
+  return (
+    <div className="min-h-screen bg-gray-50">
+      {/* Header */}
+      <header className="bg-white shadow-sm border-b">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center">
+              <div className="h-8 w-8 bg-blue-600 rounded-lg flex items-center justify-center">
+                <GraduationCap className="h-5 w-5 text-white" />
+              </div>
+              <h1 className="ml-3 text-xl font-semibold text-gray-900">
+                Teacher Portal
+              </h1>
             </div>
-
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                {/* Error/Success Messages */}
-                {combinedError && (
-                    <div className="mb-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded flex items-center">
-                        <span className="mr-2">⚠️</span>
-                        {combinedError}
-                    </div>
-                )}
-                {saveSuccess && (
-                    <div className="mb-4 bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded flex items-center">
-                        <span className="mr-2">✅</span>
-                        {saveSuccess}
-                    </div>
-                )}
-
-                {/* Quick Stats */}
-                {selectedClass && localStudents.length > 0 && (
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-                        <div className="bg-white overflow-hidden shadow rounded-lg">
-                            <div className="p-5">
-                                <div className="flex items-center">
-                                    <div className="flex-shrink-0">
-                                        <div className="w-8 h-8 bg-blue-500 rounded-md flex items-center justify-center">
-                                            <span className="text-white text-sm font-bold">👥</span>
-                                        </div>
-                                    </div>
-                                    <div className="ml-5 w-0 flex-1">
-                                        <dl>
-                                            <dt className="text-sm font-medium text-gray-500 truncate">Total Students</dt>
-                                            <dd className="text-lg font-medium text-gray-900">{localStudents.length}</dd>
-                                        </dl>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div className="bg-white overflow-hidden shadow rounded-lg">
-                            <div className="p-5">
-                                <div className="flex items-center">
-                                    <div className="flex-shrink-0">
-                                        <div className="w-8 h-8 bg-green-500 rounded-md flex items-center justify-center">
-                                            <span className="text-white text-sm font-bold">✓</span>
-                                        </div>
-                                    </div>
-                                    <div className="ml-5 w-0 flex-1">
-                                        <dl>
-                                            <dt className="text-sm font-medium text-gray-500 truncate">Present</dt>
-                                            <dd className="text-lg font-medium text-gray-900">
-                                                {presentCount}
-                                            </dd>
-                                        </dl>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div className="bg-white overflow-hidden shadow rounded-lg">
-                            <div className="p-5">
-                                <div className="flex items-center">
-                                    <div className="flex-shrink-0">
-                                        <div className="w-8 h-8 bg-red-500 rounded-md flex items-center justify-center">
-                                            <span className="text-white text-sm font-bold">✗</span>
-                                        </div>
-                                    </div>
-                                    <div className="ml-5 w-0 flex-1">
-                                        <dl>
-                                            <dt className="text-sm font-medium text-gray-500 truncate">Absent</dt>
-                                            <dd className="text-lg font-medium text-gray-900">
-                                                {absentCount}
-                                            </dd>
-                                        </dl>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div className="bg-white overflow-hidden shadow rounded-lg">
-                            <div className="p-5">
-                                <div className="flex items-center">
-                                    <div className="flex-shrink-0">
-                                        <div className="w-8 h-8 bg-yellow-500 rounded-md flex items-center justify-center">
-                                            <span className="text-white text-sm font-bold">⏰</span>
-                                        </div>
-                                    </div>
-                                    <div className="ml-5 w-0 flex-1">
-                                        <dl>
-                                            <dt className="text-sm font-medium text-gray-500 truncate">Late</dt>
-                                            <dd className="text-lg font-medium text-gray-900">
-                                                {lateCount}
-                                            </dd>
-                                        </dl>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Controls */}
-                <div className="bg-white shadow rounded-lg p-6 mb-6">
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                Class
-                            </label>
-                            <select
-                                value={selectedClass}
-                                onChange={(e) => setSelectedClass(e.target.value)}
-                                className="w-full border border-gray-300 rounded-md px-3 py-2"
-                                disabled={classes.length === 0}
-                            >
-                                <option value="">{classes.length > 0 ? 'Select a class' : 'Loading...'}</option>
-                                {classes.map(cls => (
-                                    <option key={cls.id} value={cls.id}>{cls.name}</option>
-                                ))}
-                            </select>
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                Date
-                            </label>
-                            <input
-                                type="date"
-                                value={selectedDate}
-                                onChange={(e) => setSelectedDate(e.target.value)}
-                                className="w-full border border-gray-300 rounded-md px-3 py-2"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                Session
-                            </label>
-                            <select
-                                value={selectedSession}
-                                onChange={(e) => setSelectedSession(e.target.value)}
-                                className="w-full border border-gray-300 rounded-md px-3 py-2"
-                                disabled={sessions.length === 0}
-                            >
-                                <option value="">{sessions.length > 0 ? 'Select a session' : 'Loading...'}</option>
-                                {sessions.map(session => (
-                                    <option key={session.id} value={session.id}>
-                                        {session.name} ({session.time_range})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="flex items-end">
-                            <button
-                                onClick={handleSaveAttendance}
-                                disabled={!selectedClass || !selectedDate || !selectedSession || isSaving || attendanceIsLoading}
-                                className="w-full bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
-                            >
-                                {isSaving ? 'Saving...' : 'Save Attendance'}
-                            </button>
-                        </div>
-                    </div>
-                    
-                    {/* Bulk Actions */}
-                    {localStudents.length > 0 && (
-                        <div className="mt-4 flex flex-wrap gap-3">
-                            <button
-                                onClick={() => {
-                                    setLocalStudents(prev => prev.map(s => ({ ...s, status: 'present' })));
-                                }}
-                                className="bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 text-sm font-medium"
-                            >
-                                Mark All Present
-                            </button>
-                            <button
-                                onClick={() => {
-                                    setLocalStudents(prev => prev.map(s => ({ ...s, status: 'absent' })));
-                                }}
-                                className="bg-red-600 text-white px-4 py-2 rounded-md hover:bg-red-700 text-sm font-medium"
-                            >
-                                Mark All Absent
-                            </button>
-                            <button
-                                onClick={() => {
-                                    setLocalStudents(prev => prev.map(s => ({ ...s, status: 'unmarked' })));
-                                }}
-                                className="bg-gray-600 text-white px-4 py-2 rounded-md hover:bg-gray-700 text-sm font-medium"
-                            >
-                                Clear All
-                            </button>
-                        </div>
-                    )}
+            
+            <div className="flex items-center space-x-4">
+              <button className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors">
+                <Bell className="h-5 w-5" />
+              </button>
+              
+              <div className="flex items-center space-x-3">
+                <img
+                  src={user?.avatar || 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=40&h=40&fit=crop&crop=face'}
+                  alt={user?.name}
+                  className="h-8 w-8 rounded-full"
+                />
+                <div className="hidden md:block">
+                  <p className="text-sm font-medium text-gray-900">{user?.name}</p>
+                  <p className="text-xs text-gray-500 capitalize">{user?.role}</p>
                 </div>
-
-                {/* Students Table */}
-                <div className="bg-white shadow rounded-lg overflow-hidden">
-                    <table className="min-w-full divide-y divide-gray-200">
-                        <thead className="bg-gray-50">
-                            <tr>
-                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    Student
-                                </th>
-                                <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    Attendance
-                                </th>
-                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    Notes
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody className="bg-white divide-y divide-gray-200">
-                            {attendanceIsLoading ? (
-                                <tr>
-                                    <td colSpan="3" className="px-6 py-4 text-center">
-                                        Loading...
-                                    </td>
-                                </tr>
-                            ) : localStudents.length > 0 ? (
-                                localStudents.map(student => (
-                                    <tr key={student.id}>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="text-sm font-medium text-gray-900">
-                                                {student.name}
-                                            </div>
-                                            <div className="text-sm text-gray-500">
-                                                ID: {student.student_id}
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-center">
-                                            <div className="flex justify-center space-x-2">
-                                                <button
-                                                    onClick={() => handleStatusChange(student.id, 'present')}
-                                                    className={`px-3 py-1 rounded text-sm ${
-                                                        student.status === 'present'
-                                                            ? 'bg-green-600 text-white'
-                                                            : 'bg-gray-200 text-gray-700 hover:bg-green-100'
-                                                    }`}
-                                                >
-                                                    Present
-                                                </button>
-                                                <button
-                                                    onClick={() => handleStatusChange(student.id, 'absent')}
-                                                    className={`px-3 py-1 rounded text-sm ${
-                                                        student.status === 'absent'
-                                                            ? 'bg-red-600 text-white'
-                                                            : 'bg-gray-200 text-gray-700 hover:bg-red-100'
-                                                    }`}
-                                                >
-                                                    Absent
-                                                </button>
-                                                <button
-                                                    onClick={() => handleStatusChange(student.id, 'late')}
-                                                    className={`px-3 py-1 rounded text-sm ${
-                                                        student.status === 'late'
-                                                            ? 'bg-yellow-600 text-white'
-                                                            : 'bg-gray-200 text-gray-700 hover:bg-yellow-100'
-                                                    }`}
-                                                >
-                                                    Late
-                                                </button>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <input
-                                                type="text"
-                                                value={student.notes}
-                                                onChange={(e) => handleNotesChange(student.id, e.target.value)}
-                                                placeholder="Add notes..."
-                                                className="w-full border border-gray-300 rounded px-3 py-1 text-sm"
-                                            />
-                                        </td>
-                                    </tr>
-                                ))
-                            ) : (
-                                <tr>
-                                    <td colSpan="3" className="px-6 py-4 text-center text-gray-500">
-                                        No students found. Please select a class.
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+              </div>
+              
+              <button
+                onClick={handleLogout}
+                className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <LogOut className="h-5 w-5" />
+              </button>
             </div>
+          </div>
         </div>
-    );
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Welcome Section */}
+        <div className="mb-8">
+          <h2 className="text-2xl font-bold text-gray-900">
+            Good morning, {user?.name?.split(' ')[1]}!
+          </h2>
+          <p className="text-gray-600 mt-1">
+            Ready to take attendance for your classes today?
+          </p>
+        </div>
+
+        {/* Attendance Stats */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+          {attendanceStats.map((stat, index) => (
+            <div key={index} className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+              <div className="flex items-center">
+                <div className={`${stat.bg} p-3 rounded-lg`}>
+                  <stat.icon className={`h-6 w-6 ${stat.color}`} />
+                </div>
+                <div className="ml-4">
+                  <p className="text-sm font-medium text-gray-600">{stat.title}</p>
+                  <p className="text-2xl font-bold text-gray-900">{stat.value}</p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Dashboard Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Today's Classes */}
+          <div className="lg:col-span-2">
+            <div className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-semibold text-gray-900">Today's Classes</h3>
+                <Calendar className="h-5 w-5 text-gray-600" />
+              </div>
+              <div className="space-y-4">
+                {todaysClasses.map((classItem) => (
+                  <div key={classItem.id} className="p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center">
+                        <div className="h-10 w-10 bg-blue-100 rounded-lg flex items-center justify-center">
+                          <BookOpen className="h-5 w-5 text-blue-600" />
+                        </div>
+                        <div className="ml-3">
+                          <h4 className="text-sm font-medium text-gray-900">{classItem.name}</h4>
+                          <p className="text-xs text-gray-500">{classItem.subject}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-sm font-medium text-gray-900">{classItem.time}</p>
+                        <p className="text-xs text-gray-500">{classItem.room} • {classItem.students} students</p>
+                      </div>
+                    </div>
+                    <div className="mt-3">
+                      <button className="w-full bg-blue-600 text-white text-sm font-medium py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors">
+                        Mark Attendance
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Actions & Recent Attendance */}
+          <div className="lg:col-span-1 space-y-6">
+            {/* Quick Actions */}
+            <div className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h3>
+              <div className="space-y-3">
+                <button className="w-full flex items-center p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                  <CheckCircle className="h-5 w-5 text-green-600 mr-3" />
+                  <span className="text-sm font-medium">Mark Attendance</span>
+                </button>
+                <button className="w-full flex items-center p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                  <Calendar className="h-5 w-5 text-blue-600 mr-3" />
+                  <span className="text-sm font-medium">View Calendar</span>
+                </button>
+                <button className="w-full flex items-center p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                  <Users className="h-5 w-5 text-purple-600 mr-3" />
+                  <span className="text-sm font-medium">My Students</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Recent Attendance */}
+            <div className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-900 mb-4">Recent Attendance</h3>
+              <div className="space-y-3">
+                {recentAttendance.map((record, index) => (
+                  <div key={index} className="p-3 bg-gray-50 rounded-lg">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">{record.class}</p>
+                        <p className="text-xs text-gray-500">{record.date}</p>
+                      </div>
+                      <div className="text-right">
+                        <div className="flex space-x-2 text-xs">
+                          <span className="text-green-600">{record.present}P</span>
+                          <span className="text-red-600">{record.absent}A</span>
+                          <span className="text-orange-600">{record.excused}E</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Next Class Alert */}
+        <div className="mt-8">
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-6">
+            <div className="flex items-center">
+              <Clock className="h-8 w-8 text-blue-600 mr-4" />
+              <div>
+                <h3 className="text-lg font-semibold text-blue-900">Next Class in 30 minutes</h3>
+                <p className="text-blue-700">Class 5A - Mathematics - Room 101</p>
+                <p className="text-sm text-blue-600 mt-1">Don't forget to mark attendance!</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
 };
 
 export default TeacherDashboard;

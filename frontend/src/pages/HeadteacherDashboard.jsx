@@ -1,159 +1,187 @@
-import React, { useState, useEffect, useMemo, Component } from 'react';
-import { useAuth } from '../contexts/AuthContext';
-import useApi from '../hooks/useApi';
-import { getTodayDateString } from '../utils/date';
-import UserManagement from '../components/admin/UserManagement';
-import StudentManagement from '../components/admin/StudentManagement';
-import { FiAlertTriangle } from 'react-icons/fi';
-import AnalyticsDashboard from '../components/analytics/SimplifiedAnalyticsDashboard';
-
-// Error boundary remains the same
-class AnalyticsErrorBoundary extends Component {
-    // ... (existing error boundary code)
-}
+import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuthStore } from '../store/authStore';
+import { 
+  Users, 
+  UserCheck, 
+  GraduationCap, 
+  Calendar,
+  TrendingUp,
+  Clock,
+  Bell,
+  Settings,
+  LogOut
+} from 'lucide-react';
 
 const HeadteacherDashboard = () => {
-    const { user, logout } = useAuth();
-    const [activeTab, setActiveTab] = useState('dashboard');
+  const { user, logout } = useAuthStore();
+  const navigate = useNavigate();
 
-    // --- API Hooks ---
-    const { data: studentsData, isLoading: isLoadingStudents, error: studentsError } = useApi('student');
-    const { data: classesData, isLoading: isLoadingClasses, error: classesError } = useApi('class');
-    const { findAll: getAttendance, data: attendanceData, isLoading: isLoadingAttendance, error: attendanceError } = useApi('attendance');
-    const { data: systemStats, isLoading: isLoadingStats, error: statsError } = useApi('system/stats');
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
 
-    // --- Effects ---
-    useEffect(() => {
-        // Fetch initial data on component mount
-        getAttendance({ date: getTodayDateString() });
-    }, [getAttendance]);
+  const stats = [
+    { title: 'Total Students', value: '1,247', icon: Users, color: 'bg-blue-500' },
+    { title: 'Total Teachers', value: '48', icon: UserCheck, color: 'bg-green-500' },
+    { title: 'Total Classes', value: '24', icon: GraduationCap, color: 'bg-purple-500' },
+    { title: 'Today\'s Attendance', value: '94.5%', icon: TrendingUp, color: 'bg-orange-500' }
+  ];
 
-    // --- Memoized Data Processing ---
-    const stats = useMemo(() => {
-        if (isLoadingStats || !systemStats) {
-            return { totalStudents: 0, totalClasses: 0, presentToday: 0, absentToday: 0 };
-        }
-        const todayStats = systemStats.attendance.find(s => s.date === getTodayDateString()) || {};
-        return {
-            totalStudents: systemStats.totalStudents || 0,
-            totalClasses: systemStats.totalClasses || 0,
-            presentToday: todayStats.present || 0,
-            absentToday: todayStats.absent || 0,
-        };
-    }, [systemStats, isLoadingStats]);
+  const recentActivities = [
+    { id: 1, action: 'New student enrollment', time: '2 minutes ago', type: 'student' },
+    { id: 2, action: 'Attendance marked for Class 5A', time: '15 minutes ago', type: 'attendance' },
+    { id: 3, action: 'Teacher profile updated', time: '1 hour ago', type: 'teacher' },
+    { id: 4, action: 'Monthly report generated', time: '2 hours ago', type: 'report' }
+  ];
 
-    const recentAttendance = useMemo(() => {
-        if (!attendanceData || !studentsData || !classesData) return [];
-        
-        const studentMap = new Map(studentsData.map(s => [s.id, s.name]));
-        const classMap = new Map(classesData.map(c => [c.id, c.name]));
-
-        return attendanceData.map(att => ({
-            ...att,
-            studentName: studentMap.get(att.studentId) || 'Unknown',
-            className: classMap.get(att.classId) || 'Unknown',
-        })).slice(0, 10);
-    }, [attendanceData, studentsData, classesData]);
-
-    const isLoading = isLoadingStudents || isLoadingClasses || isLoadingAttendance || isLoadingStats;
-    const componentError = studentsError || classesError || attendanceError || statsError;
-
-    // --- Event Handlers ---
-    const handleDownloadTodaysAttendance = async () => {
-        try {
-            const today = getTodayDateString();
-            // This part remains tricky as useApi is not designed for blob responses.
-            // A direct call to a modified backendApi or a dedicated download function is better.
-            // For now, we can assume a function `downloadReport` exists in enhancedApi.
-            // await enhancedApi.downloadReport(`/attendance/export?date=${today}`, `attendance-${today}.csv`);
-            alert("Download functionality would be implemented here.");
-        } catch (error) {
-            console.error('Failed to download attendance report:', error);
-        }
-    };
-
-    const getStatusColor = (status) => {
-        switch (status) {
-            case 'present': return 'text-green-600 bg-green-100';
-            case 'absent': return 'text-red-600 bg-red-100';
-            case 'late': return 'text-yellow-600 bg-yellow-100';
-            default: return 'text-gray-600 bg-gray-100';
-        }
-    };
-
-    return (
-        <div className="min-h-screen bg-gray-50">
-            {/* Header */}
-            <div className="bg-white shadow">
-                <div className="px-4 sm:px-6 lg:px-8">
-                    <div className="flex justify-between items-center py-6">
-                        <h1 className="text-2xl font-bold text-gray-900">Headteacher Dashboard</h1>
-                        <div className="flex items-center space-x-4">
-                            <span className="text-gray-700">Welcome, {user?.email}</span>
-                            <button
-                                onClick={handleDownloadTodaysAttendance}
-                                className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700"
-                            >
-                                Download Today's Attendance
-                            </button>
-                            <button
-                                onClick={logout}
-                                className="bg-red-600 text-white px-4 py-2 rounded-md hover:bg-red-700"
-                            >
-                                Logout
-                            </button>
-                        </div>
-                    </div>
+  return (
+    <div className="min-h-screen bg-gray-50">
+      {/* Header */}
+      <header className="bg-white shadow-sm border-b">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center">
+              <div className="h-8 w-8 bg-blue-600 rounded-lg flex items-center justify-center">
+                <GraduationCap className="h-5 w-5 text-white" />
+              </div>
+              <h1 className="ml-3 text-xl font-semibold text-gray-900">
+                Attendance Management
+              </h1>
+            </div>
+            
+            <div className="flex items-center space-x-4">
+              <button className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors">
+                <Bell className="h-5 w-5" />
+              </button>
+              
+              <div className="flex items-center space-x-3">
+                <img
+                  src={user?.avatar || 'https://images.unsplash.com/photo-1494790108755-2616b2e1b1b7?w=40&h=40&fit=crop&crop=face'}
+                  alt={user?.name}
+                  className="h-8 w-8 rounded-full"
+                />
+                <div className="hidden md:block">
+                  <p className="text-sm font-medium text-gray-900">{user?.name}</p>
+                  <p className="text-xs text-gray-500 capitalize">{user?.role}</p>
                 </div>
+              </div>
+              
+              <button
+                onClick={handleLogout}
+                className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <LogOut className="h-5 w-5" />
+              </button>
             </div>
-
-            {/* Tab Navigation (remains the same) */}
-            <div className="bg-white border-b">
-                {/* ... existing tab navigation JSX ... */}
-            </div>
-
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                {componentError && (
-                    <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6" role="alert">
-                        <p className="font-bold">An error occurred</p>
-                        <p>{componentError.message}</p>
-                    </div>
-                )}
-
-                {activeTab === 'dashboard' && (
-                    <>
-                        {isLoading ? (
-                            <div className="text-center py-8">
-                                <div className="text-lg text-gray-600">Loading dashboard...</div>
-                            </div>
-                        ) : (
-                            <>
-                                {/* Stats Cards (remains the same) */}
-                                <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-                                    {/* ... existing stats cards JSX using `stats` object ... */}
-                                </div>
-
-                                {/* Recent Attendance (remains the same) */}
-                                <div className="bg-white shadow rounded-lg">
-                                    {/* ... existing recent attendance table JSX using `recentAttendance` ... */}
-                                </div>
-                            </>
-                        )}
-                    </>
-                )}
-                
-                {activeTab === 'users' && <UserManagement />}
-                {activeTab === 'students' && <StudentManagement />}
-                {activeTab === 'analytics' && (
-                    <div className="analytics-tab-container">
-                        <AnalyticsErrorBoundary>
-                            <AnalyticsDashboard />
-                        </AnalyticsErrorBoundary>
-                    </div>
-                )}
-            </div>
+          </div>
         </div>
-    );
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Welcome Section */}
+        <div className="mb-8">
+          <h2 className="text-2xl font-bold text-gray-900">
+            Welcome back, {user?.name?.split(' ')[0]}!
+          </h2>
+          <p className="text-gray-600 mt-1">
+            Here's what's happening at your school today.
+          </p>
+        </div>
+
+        {/* Stats Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+          {stats.map((stat, index) => (
+            <div key={index} className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+              <div className="flex items-center">
+                <div className={`${stat.color} p-3 rounded-lg`}>
+                  <stat.icon className="h-6 w-6 text-white" />
+                </div>
+                <div className="ml-4">
+                  <p className="text-sm font-medium text-gray-600">{stat.title}</p>
+                  <p className="text-2xl font-bold text-gray-900">{stat.value}</p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Dashboard Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Quick Actions */}
+          <div className="lg:col-span-1">
+            <div className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h3>
+              <div className="space-y-3">
+                <button className="w-full flex items-center p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                  <Users className="h-5 w-5 text-blue-600 mr-3" />
+                  <span className="text-sm font-medium">Manage Students</span>
+                </button>
+                <button className="w-full flex items-center p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                  <UserCheck className="h-5 w-5 text-green-600 mr-3" />
+                  <span className="text-sm font-medium">Manage Teachers</span>
+                </button>
+                <button className="w-full flex items-center p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                  <Calendar className="h-5 w-5 text-purple-600 mr-3" />
+                  <span className="text-sm font-medium">View Attendance Reports</span>
+                </button>
+                <button className="w-full flex items-center p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                  <Settings className="h-5 w-5 text-gray-600 mr-3" />
+                  <span className="text-sm font-medium">System Settings</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Recent Activities */}
+          <div className="lg:col-span-2">
+            <div className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-900 mb-4">Recent Activities</h3>
+              <div className="space-y-4">
+                {recentActivities.map((activity) => (
+                  <div key={activity.id} className="flex items-center p-3 bg-gray-50 rounded-lg">
+                    <div className="flex-shrink-0">
+                      <Clock className="h-5 w-5 text-gray-600" />
+                    </div>
+                    <div className="ml-3 flex-1">
+                      <p className="text-sm font-medium text-gray-900">{activity.action}</p>
+                      <p className="text-xs text-gray-500">{activity.time}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Today's Schedule Preview */}
+        <div className="mt-8">
+          <div className="bg-white rounded-xl shadow-soft p-6 border border-gray-200">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Today's Schedule Overview</h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-4 bg-blue-50 rounded-lg">
+                <h4 className="font-medium text-blue-900">Morning Session</h4>
+                <p className="text-sm text-blue-700">8:00 AM - 12:00 PM</p>
+                <p className="text-xs text-blue-600 mt-1">15 classes scheduled</p>
+              </div>
+              <div className="p-4 bg-green-50 rounded-lg">
+                <h4 className="font-medium text-green-900">Afternoon Session</h4>
+                <p className="text-sm text-green-700">1:00 PM - 5:00 PM</p>
+                <p className="text-xs text-green-600 mt-1">12 classes scheduled</p>
+              </div>
+              <div className="p-4 bg-orange-50 rounded-lg">
+                <h4 className="font-medium text-orange-900">Evening Activities</h4>
+                <p className="text-sm text-orange-700">5:30 PM - 7:00 PM</p>
+                <p className="text-xs text-orange-600 mt-1">3 activities planned</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
 };
 
 export default HeadteacherDashboard;

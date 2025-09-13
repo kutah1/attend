@@ -1,81 +1,91 @@
-import React from 'react'
-import {
-  BrowserRouter, Route, Routes, Navigate
-} from 'react-router-dom'
-import { AuthProvider } from './contexts/AuthContext'
-import { VersionControlProvider } from './contexts/VersionControlContext'
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { Toaster } from 'sonner';
+import { useAuthStore } from './store/authStore';
 
-import HomePage from './components/HomePage/HomePage'
-import Login from './components/Login'
-import Dashboard from './components/Dashboard/Dashboard'
-import Attendance from './components/teacher/Attendance'
-import Reports from './components/Reports/Reports'
-import Student from './components/student/Student'
-import ProtectedRoute from './components/Auth/ProtectedRoute'
-import TeacherDashboard from './pages/TeacherDashboard'
-import HeadteacherDashboard from './pages/HeadteacherDashboard'
-import PrivacyManager from './components/privacy/PrivacyManager'
+// Import components
+import ProtectedRoute from './components/ProtectedRoute';
+
+// Import pages
+import LoginPage from './pages/LoginPage';
+import HeadteacherDashboard from './pages/HeadteacherDashboard';
+import TeacherDashboard from './pages/TeacherDashboard';
 
 const App = () => {
   return (
-    <AuthProvider>
-      <VersionControlProvider>
-        <BrowserRouter>
+    <Router>
+      <div className="min-h-screen bg-gray-50">
         <Routes>
-          <Route path="/" element={<Navigate to="/login" replace />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/home" element={
-            <ProtectedRoute>
-              <HomePage />
-            </ProtectedRoute>
-          } />
-          <Route path="/dashboard" element={
-            <ProtectedRoute>
-              <Dashboard />
-            </ProtectedRoute>
-          } />
+          {/* Public Routes */}
+          <Route path="/login" element={<LoginPage />} />
+
+          {/* Protected Routes - No strict role enforcement, just redirect to correct dashboard */}
+          <Route 
+            path="/headteacher" 
+            element={
+              <ProtectedRoute requiredRole="headteacher">
+                <HeadteacherDashboard />
+              </ProtectedRoute>
+            } 
+          />
           
-          {/* Role-specific dashboards */}
-          <Route path="/teacher" element={
-            <ProtectedRoute>
-              <TeacherDashboard />
-            </ProtectedRoute>
-          } />
-          <Route path="/headteacher" element={
-            <ProtectedRoute>
-              <HeadteacherDashboard />
-            </ProtectedRoute>
-          } />
+          <Route 
+            path="/teacher" 
+            element={
+              <ProtectedRoute requiredRole="teacher">
+                <TeacherDashboard />
+              </ProtectedRoute>
+            } 
+          />
+
+          {/* Smart Redirect Routes */}
+          <Route path="/dashboard" element={<DashboardRedirect />} />
+          <Route path="/" element={<DashboardRedirect />} />
           
-          <Route path="/attendance" element={
-            <ProtectedRoute>
-              <Attendance />
-            </ProtectedRoute>
-          } />
-          <Route path="/reports" element={
-            <ProtectedRoute>
-              <Reports />
-            </ProtectedRoute>
-          } />
-          <Route path="/students" element={
-            <ProtectedRoute>
-              <Student />
-            </ProtectedRoute>
-          } />
-          <Route path="/privacy" element={
-            <ProtectedRoute>
-              <PrivacyManager />
-            </ProtectedRoute>
-          } />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          {/* Catch all - redirect to dashboard */}
+          <Route path="*" element={<DashboardRedirect />} />
         </Routes>
-      </BrowserRouter>
-      </VersionControlProvider>
-    </AuthProvider>
-  )
-}
 
-export default App
+        {/* Toast Notifications */}
+        <Toaster 
+          position="top-right" 
+          richColors 
+          closeButton
+          toastOptions={{
+            duration: 4000,
+            style: {
+              background: 'white',
+              border: '1px solid #e5e7eb',
+              color: '#374151',
+            },
+          }}
+        />
+      </div>
+    </Router>
+  );
+};
 
+// Smart redirect component that always takes users to their correct dashboard
+const DashboardRedirect = () => {
+  const { isAuthenticated, user, _hasHydrated } = useAuthStore();
 
+  // Wait for store to hydrate
+  if (!_hasHydrated) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      </div>
+    );
+  }
 
+  // If not authenticated, go to login
+  if (!isAuthenticated || !user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  // Always redirect to the correct dashboard based on user role
+  const dashboardRoute = user.role === 'headteacher' ? '/headteacher' : '/teacher';
+  return <Navigate to={dashboardRoute} replace />;
+};
+
+export default App;

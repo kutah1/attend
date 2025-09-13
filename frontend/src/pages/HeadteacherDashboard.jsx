@@ -12,18 +12,36 @@ import {
   BookOpen,
   Clock,
   Award,
-  Home
+  Home,
+  LogOut,
+  User,
+  Menu,
+  X
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
 import { MOCK_DASHBOARD_STATS, MOCK_RECENT_ACTIVITIES } from '../data/mockData';
 import StudentManagement from '../components/headteacher/StudentManagement';
 import TeacherManagement from '../components/headteacher/TeacherManagement';
 import AttendanceReports from '../components/headteacher/AttendanceReports';
+import GamificationHub from '../components/GamificationHub';
+import ProfilePage from '../components/ProfilePage';
+import { useAuthStore } from '../store/authStore';
+import { toast } from 'sonner';
 
 const HeadteacherDashboard = () => {
   const [activeView, setActiveView] = useState('dashboard');
+  const [showLogoutDialog, setShowLogoutDialog] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const { user, logout } = useAuthStore();
+
+  const handleLogout = () => {
+    logout();
+    toast.success('Logged out successfully');
+    setShowLogoutDialog(false);
+  };
 
   const dashboardStats = MOCK_DASHBOARD_STATS;
   const recentActivities = MOCK_RECENT_ACTIVITIES;
@@ -33,6 +51,8 @@ const HeadteacherDashboard = () => {
     { id: 'students', label: 'Students', icon: Users },
     { id: 'teachers', label: 'Teachers', icon: GraduationCap },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
+    { id: 'achievements', label: 'Achievements', icon: Award },
+    { id: 'profile', label: 'Profile', icon: User },
     { id: 'calendar', label: 'Calendar', icon: Calendar },
     { id: 'settings', label: 'Settings', icon: Settings }
   ];
@@ -45,6 +65,10 @@ const HeadteacherDashboard = () => {
         return <TeacherManagement />;
       case 'reports':
         return <AttendanceReports />;
+      case 'achievements':
+        return <GamificationHub />;
+      case 'profile':
+        return <ProfilePage />;
       case 'dashboard':
       default:
         return renderDashboard();
@@ -283,17 +307,35 @@ const HeadteacherDashboard = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="flex">
+        {/* Mobile Sidebar Backdrop */}
+        {mobileSidebarOpen && (
+          <div 
+            className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
+            onClick={() => setMobileSidebarOpen(false)}
+          />
+        )}
+
         {/* Sidebar */}
-        <div className="w-64 bg-white shadow-lg h-screen sticky top-0">
-          <div className="p-6">
-            <div className="flex items-center">
-              <div className="bg-blue-600 p-2 rounded-lg">
-                <GraduationCap className="h-6 w-6 text-white" />
+        <div className={`${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:static w-64 bg-white shadow-lg h-screen top-0 z-50 transition-transform duration-300 ease-in-out`}>
+          <div className="p-4 lg:p-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center">
+                <div className="bg-blue-600 p-2 rounded-lg">
+                  <GraduationCap className="h-6 w-6 text-white" />
+                </div>
+                <div className="ml-3">
+                  <h2 className="text-lg font-semibold text-gray-900">EduTrack</h2>
+                  <p className="text-sm text-gray-500">Headteacher Portal</p>
+                </div>
               </div>
-              <div className="ml-3">
-                <h2 className="text-lg font-semibold text-gray-900">EduTrack</h2>
-                <p className="text-sm text-gray-500">Headteacher Portal</p>
-              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="lg:hidden"
+                onClick={() => setMobileSidebarOpen(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
             </div>
           </div>
           
@@ -303,7 +345,10 @@ const HeadteacherDashboard = () => {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveView(item.id)}
+                  onClick={() => {
+                    setActiveView(item.id);
+                    setMobileSidebarOpen(false);
+                  }}
                   className={`w-full flex items-center px-6 py-3 text-left hover:bg-gray-50 transition-colors ${
                     activeView === item.id ? 'bg-blue-50 border-r-2 border-blue-600 text-blue-700' : 'text-gray-700'
                   }`}
@@ -314,16 +359,63 @@ const HeadteacherDashboard = () => {
               );
             })}
           </nav>
+
+          {/* Logout Section */}
+          <div className="absolute bottom-0 left-0 right-0 p-4 border-t">
+            <Dialog open={showLogoutDialog} onOpenChange={setShowLogoutDialog}>
+              <DialogTrigger asChild>
+                <Button 
+                  variant="ghost" 
+                  className="w-full justify-start text-red-600 hover:text-red-700 hover:bg-red-50"
+                >
+                  <LogOut className="h-5 w-5 mr-3" />
+                  Logout
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="w-[95vw] max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Confirm Logout</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-4">
+                  <p className="text-gray-600">Are you sure you want to logout? Any unsaved changes will be lost.</p>
+                  <div className="flex justify-end space-x-3">
+                    <Button 
+                      variant="outline" 
+                      onClick={() => setShowLogoutDialog(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button 
+                      variant="destructive" 
+                      onClick={handleLogout}
+                    >
+                      <LogOut className="h-4 w-4 mr-2" />
+                      Logout
+                    </Button>
+                  </div>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
         </div>
 
         {/* Main Content */}
-        <div className="flex-1">
+        <div className="flex-1 lg:ml-0">
           {/* Top Navigation */}
           <div className="bg-white shadow-sm border-b">
-            <div className="px-6 py-4">
+            <div className="px-4 lg:px-6 py-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-4">
-                  <div className="relative">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="lg:hidden"
+                    onClick={() => setMobileSidebarOpen(true)}
+                  >
+                    <Menu className="h-5 w-5" />
+                  </Button>
+                  
+                  <div className="relative hidden md:block">
                     <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
                     <input
                       type="text"
@@ -333,29 +425,76 @@ const HeadteacherDashboard = () => {
                   </div>
                 </div>
                 
-                <div className="flex items-center space-x-4">
-                  <Button variant="ghost" size="sm">
+                <div className="flex items-center space-x-2 lg:space-x-4">
+                  <Button variant="ghost" size="sm" className="relative">
                     <Bell className="h-5 w-5" />
+                    <Badge className="absolute -top-1 -right-1 h-4 w-4 p-0 flex items-center justify-center text-xs bg-red-500">
+                      3
+                    </Badge>
                   </Button>
                   
-                  <div className="flex items-center space-x-3">
+                  <div className="flex items-center space-x-2 lg:space-x-3">
                     <img
-                      src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=40&h=40&fit=crop&crop=face"
+                      src={user?.avatar || "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=40&h=40&fit=crop&crop=face"}
                       alt="Profile"
                       className="h-8 w-8 rounded-full object-cover"
                     />
                     <div className="hidden md:block">
-                      <p className="text-sm font-medium text-gray-900">Dr. Sarah Johnson</p>
+                      <p className="text-sm font-medium text-gray-900">{user?.name || 'Dr. Sarah Johnson'}</p>
                       <p className="text-xs text-gray-500">Headteacher</p>
                     </div>
                   </div>
+
+                  {/* Mobile Logout Button */}
+                  <Dialog open={showLogoutDialog} onOpenChange={setShowLogoutDialog}>
+                    <DialogTrigger asChild>
+                      <Button variant="ghost" size="sm" className="lg:hidden text-red-600">
+                        <LogOut className="h-4 w-4" />
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent className="w-[95vw] max-w-md">
+                      <DialogHeader>
+                        <DialogTitle>Confirm Logout</DialogTitle>
+                      </DialogHeader>
+                      <div className="space-y-4">
+                        <p className="text-gray-600">Are you sure you want to logout? Any unsaved changes will be lost.</p>
+                        <div className="flex justify-end space-x-3">
+                          <Button 
+                            variant="outline" 
+                            onClick={() => setShowLogoutDialog(false)}
+                          >
+                            Cancel
+                          </Button>
+                          <Button 
+                            variant="destructive" 
+                            onClick={handleLogout}
+                          >
+                            <LogOut className="h-4 w-4 mr-2" />
+                            Logout
+                          </Button>
+                        </div>
+                      </div>
+                    </DialogContent>
+                  </Dialog>
+                </div>
+              </div>
+
+              {/* Mobile Search */}
+              <div className="mt-4 md:hidden">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                  <input
+                    type="text"
+                    placeholder="Search..."
+                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
                 </div>
               </div>
             </div>
           </div>
 
           {/* Page Content */}
-          <div className="p-6">
+          <div className="p-4 lg:p-6">
             {renderContent()}
           </div>
         </div>

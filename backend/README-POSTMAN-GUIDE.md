@@ -606,14 +606,205 @@ This automatically adds the token to all requests in the collection.
 }
 ```
 
-### Issue 4: "Student not found" (404 Error)
+### Issue 4: "User/Student not found" (404 Error)
 
-**Cause**: Using invalid student ID in URL.
+**Cause**: Using invalid user or student ID in URL.
 
 **Solutions**:
-1. Check existing students: `GET /api/students`
-2. Use valid student ID from the response
-3. Create student first if none exist
+1. Check existing users/students: `GET /api/users` or `GET /api/students`
+2. Use valid ID from the response
+3. Create user/student first if none exist
+
+### Test User Management (Headteacher Only)
+
+1. **Create Teacher Account**:
+```http
+POST /api/users
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "email": "teacher1@school.edu",
+  "full_name": "Teacher One",
+  "password": "TeacherPass123",
+  "role": "teacher"
+}
+
+Response 201:
+{
+  "message": "User created successfully",
+  "user": {
+    "id": 1,
+    "email": "teacher1@school.edu",
+    "full_name": "Teacher One",
+    "role": "teacher",
+    "is_active": true
+  },
+  "timestamp": "2025-09-14T12:34:56.789Z"
+}
+```
+
+2. **List All Users**:
+```http
+GET /api/users
+Authorization: Bearer <token>
+
+Response 200:
+{
+  "users": [
+    {
+      "id": 1,
+      "email": "teacher1@school.edu",
+      "full_name": "Teacher One",
+      "role": "teacher",
+      "is_active": true,
+      "created_at": "2025-09-14T12:34:56.789Z"
+    }
+  ],
+  "count": 1,
+  "timestamp": "2025-09-14T12:34:56.789Z"
+}
+```
+
+3. **Update User**:
+```http
+PUT /api/users/{id}    # Replace {id} with actual user ID
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "full_name": "Teacher One Updated",
+  "role": "headteacher",
+  "is_active": true
+}
+
+# Example: PUT /api/users/1
+
+Response 200:
+{
+  "message": "User updated successfully",
+  "user": {
+    "id": 1,
+    "email": "teacher1@school.edu",
+    "full_name": "Teacher One Updated",
+    "role": "headteacher",
+    "is_active": true
+  },
+  "timestamp": "2025-09-14T12:40:00.000Z"
+}
+
+# Error Response (404 Not Found):
+{
+  "error": "User not found",
+  "code": "USER_NOT_FOUND",
+  "timestamp": "2025-09-14T12:40:00.000Z"
+}
+
+# Error Response (400 Bad Request - Last Headteacher):
+{
+  "error": "Cannot change role of the last active headteacher",
+  "code": "LAST_HEADTEACHER_ROLE",
+  "timestamp": "2025-09-14T12:40:00.000Z"
+}
+```
+
+4. **Delete User**:
+```http
+DELETE /api/users/1
+Authorization: Bearer <token>
+
+# Success Response (200 OK):
+{
+  "message": "User deleted successfully",
+  "id": 1,
+  "timestamp": "2025-09-14T12:45:00.000Z"
+}
+
+# Possible Error Responses:
+
+# 1. Last Headteacher Protection (400 Bad Request):
+{
+  "error": "Cannot delete the last active headteacher",
+  "code": "LAST_ACTIVE_HEADTEACHER",
+  "timestamp": "2025-09-14T12:45:00.000Z"
+}
+
+# 2. User Protection Checks:
+Currently, users can be deleted as long as they:
+1. Are not the last active headteacher
+2. Have been deactivated first (recommended)
+
+# 3. User Not Found (404 Not Found):
+{
+  "error": "User not found",
+  "code": "USER_NOT_FOUND",
+  "timestamp": "2025-09-14T12:45:00.000Z"
+}
+
+# 4. Internal Server Error (500 Internal Server Error):
+{
+  "error": "Failed to delete user",
+  "code": "DELETE_USER_ERROR",
+  "timestamp": "2025-09-14T12:45:00.000Z"
+}
+```
+
+Troubleshooting DELETE errors:
+
+1. First, verify the user exists:
+   ```http
+   GET /api/users
+   ```
+
+2. Check if user has any associated records:
+   ```http
+   GET /api/users/<id>
+   ```
+
+3. If user has associated records, deactivate instead of delete:
+   ```http
+   PUT /api/users/<id>
+   {
+     "is_active": false
+   }
+   ```
+
+4. For headteacher deletion:
+   - Create another headteacher first
+   - Then try deleting the original headteacher
+   
+5. If getting internal server error:
+   - Check if ID is valid integer
+   - Verify your authentication token is still valid
+   - Try logging out and back in to get a fresh token
+```
+
+Important Testing Notes:
+- All user management requires headteacher role
+- Validate email format and password strength
+- System Protections:
+  1. Cannot delete the last active headteacher (must create another headteacher first)
+  2. Cannot demote the last active headteacher to teacher
+  3. Cannot deactivate the last active headteacher
+- Email must be unique
+- Check all error responses (400, 401, 403, 404, 409)
+
+Testing the Headteacher Protection:
+1. List users to check current headteachers:
+   ```http
+   GET /api/users
+   ```
+2. If only one headteacher exists, create a new headteacher first:
+   ```http
+   POST /api/users
+   {
+     "email": "headteacher2@school.edu",
+     "full_name": "Second Headteacher",
+     "password": "SecurePass123",
+     "role": "headteacher"
+   }
+   ```
+3. Then you can delete the original headteacher
 
 ### Issue 5: "Validation failed" (400 Error)
 

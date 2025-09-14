@@ -12,6 +12,7 @@ const logger = require('../utils/logger');
 const Student = require('../entities/Student');
 const Class = require('../entities/Class');
 const Attendance = require('../entities/Attendance');
+const User = require('../entities/User');
 const path = require('path');
 const fs = require('fs-extra');
 
@@ -35,7 +36,7 @@ class DatabaseConfig {
       this.localDataSource = new DataSource({
         type: 'sqlite',
         database: config.database.sqlite.path,
-        entities: [Student, Class, Attendance],
+        entities: [Student, Class, Attendance, User],
         synchronize: config.app.isDevelopment, // Auto-sync schema in development
         logging: config.app.isDevelopment ? ['error', 'warn'] : false,
         migrations: [path.join(__dirname, '../../migrations/*.js')],

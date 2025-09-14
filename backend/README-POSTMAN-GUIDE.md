@@ -617,6 +617,11 @@ This automatically adds the token to all requests in the collection.
 
 ### Test User Management (Headteacher Only)
 
+Current users in the system:
+- ID 2: teacher1@school.edu (Teacher One)
+- ID 3: headteacher2@school.edu (Second Headteacher)
+- ID 4: headteacher@school.edu (Head Teacher)
+
 1. **Create Teacher Account**:
 ```http
 POST /api/users
@@ -624,8 +629,8 @@ Authorization: Bearer <token>
 Content-Type: application/json
 
 {
-  "email": "teacher1@school.edu",
-  "full_name": "Teacher One",
+  "email": "teacher2@school.edu",
+  "full_name": "Teacher Two",
   "password": "TeacherPass123",
   "role": "teacher"
 }
@@ -634,9 +639,9 @@ Response 201:
 {
   "message": "User created successfully",
   "user": {
-    "id": 1,
-    "email": "teacher1@school.edu",
-    "full_name": "Teacher One",
+    "id": 5,
+    "email": "teacher2@school.edu",
+    "full_name": "Teacher Two",
     "role": "teacher",
     "is_active": true
   },
@@ -653,22 +658,41 @@ Response 200:
 {
   "users": [
     {
-      "id": 1,
+      "id": 2,
       "email": "teacher1@school.edu",
       "full_name": "Teacher One",
       "role": "teacher",
+      "is_active": false,
+      "created_at": "2025-09-14T06:24:43.000Z",
+      "updated_at": "2025-09-14T06:41:50.000Z"
+    },
+    {
+      "id": 3,
+      "email": "headteacher2@school.edu",
+      "full_name": "Second Headteacher",
+      "role": "headteacher",
       "is_active": true,
-      "created_at": "2025-09-14T12:34:56.789Z"
+      "created_at": "2025-09-14T06:31:35.000Z",
+      "updated_at": "2025-09-14T06:31:35.000Z"
+    },
+    {
+      "id": 4,
+      "email": "headteacher@school.edu",
+      "full_name": "Head Teacher",
+      "role": "headteacher",
+      "is_active": true,
+      "created_at": "2025-09-14T06:54:44.000Z",
+      "updated_at": "2025-09-14T06:54:44.000Z"
     }
   ],
-  "count": 1,
-  "timestamp": "2025-09-14T12:34:56.789Z"
+  "count": 3,
+  "timestamp": "2025-09-14T06:57:26.758Z"
 }
 ```
 
 3. **Update User**:
 ```http
-PUT /api/users/{id}    # Replace {id} with actual user ID
+PUT /api/users/{id}    # Replace {id} with actual user ID (2, 3, or 4)
 Authorization: Bearer <token>
 Content-Type: application/json
 
@@ -678,7 +702,7 @@ Content-Type: application/json
   "is_active": true
 }
 
-# Example: PUT /api/users/1
+# Example: PUT /api/users/2
 
 Response 200:
 {
@@ -710,9 +734,10 @@ Response 200:
 
 4. **Delete User**:
 ```http
-DELETE /api/users/1
+DELETE /api/users/{id}    # Replace {id} with actual user ID (2, 3, or 4)
 Authorization: Bearer <token>
 
+# Example: DELETE /api/users/2
 # Success Response (200 OK):
 {
   "message": "User deleted successfully",

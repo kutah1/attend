@@ -299,12 +299,6 @@ router.delete('/:id', [
       });
     }
 
-    // Load user with relations to check dependencies
-    const userWithRelations = await userRepository.findOne({
-      where: { id: userId },
-      relations: ['classes']
-    });
-
     // Prevent deleting the last active headteacher
     if (user.role === 'headteacher' && user.is_active) {
       const activeHeadteachers = await userRepository.count({
@@ -319,16 +313,7 @@ router.delete('/:id', [
       }
     }
 
-    // Check if teacher has any assigned classes
-    if (userWithRelations.classes && userWithRelations.classes.length > 0) {
-      return res.status(400).json({
-        error: 'Cannot delete user with assigned classes. Please reassign or remove their classes first.',
-        code: 'USER_HAS_CLASSES',
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    // Instead of hard delete, perform a soft delete by deactivating the user
+    // For now, we'll implement a soft delete by deactivating the user
     user.is_active = false;
     await userRepository.save(user);
     

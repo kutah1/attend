@@ -45,6 +45,32 @@ class DatabaseConfig {
 
       // Initialize the connection
       await this.localDataSource.initialize();
+      
+      // Ensure initial headteacher exists
+      const userRepository = this.localDataSource.getRepository(User);
+      const headteacher = await userRepository.findOne({
+        where: { email: 'headteacher@school.edu' }
+      });
+
+      if (!headteacher) {
+        // Create initial headteacher
+        const bcrypt = require('bcryptjs');
+        const hashedPassword = await bcrypt.hash('Password123!', 10);
+        
+        const newHeadteacher = userRepository.create({
+          email: 'headteacher@school.edu',
+          full_name: 'Head Teacher',
+          password_hash: hashedPassword,
+          role: 'headteacher',
+          is_active: true
+        });
+
+        await userRepository.save(newHeadteacher);
+        logger.info('Created initial headteacher account', {
+          email: newHeadteacher.email
+        });
+      }
+
       logger.info('Local SQLite database connected successfully', {
         database: config.database.sqlite.path,
         entities: this.localDataSource.entityMetadatas.length

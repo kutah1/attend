@@ -411,6 +411,169 @@ This automatically adds the token to all requests in the collection.
 
 ---
 
+## 📊 Step 6: Test Attendance Management Endpoints
+
+### Test 6A: Get Attendance Statistics
+
+**Purpose**: Check attendance database state and verify token works.
+
+1. **Create New Request**
+   - Method: `GET`
+   - URL: `http://localhost:3001/api/attendance/stats`
+   - Add Authorization header
+
+**Expected Response** (empty database):
+```json
+{
+  "date": "2025-09-14",
+  "className": "All Classes",
+  "overview": {
+    "total_students": 1,
+    "total_recorded": 0,
+    "not_recorded": 1
+  },
+  "by_status": {
+    "present": 0,
+    "absent": 0,
+    "late": 0,
+    "excused": 0
+  },
+  "rates": {
+    "attendance_rate": "0.00%",
+    "absentee_rate": "0.00%"
+  },
+  "timestamp": "2025-09-14T04:45:00.274Z"
+}
+```
+
+### Test 6B: Record Individual Attendance
+
+**Purpose**: Test individual attendance recording.
+
+1. **Create New Request**
+   - Method: `POST`
+   - URL: `http://localhost:3001/api/attendance`
+
+2. **Set Headers**
+   - `Content-Type: application/json`
+   - `Authorization: Bearer YOUR_TOKEN_HERE`
+
+3. **Set Request Body** (JSON):
+```json
+{
+  "student_id": 1,
+  "att_date": "2025-09-14",
+  "status": "present",
+  "period": "Morning",
+  "notes": "On time"
+}
+```
+
+**Expected Response**:
+```json
+{
+  "message": "Attendance recorded successfully",
+  "attendance": {
+    "id": 1,
+    "student": {
+      "id": 1,
+      "local_id": "STU001",
+      "full_name": "John Doe",
+      "class_name": "Form 1A"
+    },
+    "att_date": "2025-09-14",
+    "period": "Morning",
+    "status": "present",
+    "reason_code": null,
+    "notes": "On time",
+    "marked_by": "headteacher@school.edu",
+    "marked_at": "2025-09-14T04:45:00.274Z",
+    "created_at": "2025-09-14T04:45:00.274Z"
+  },
+  "timestamp": "2025-09-14T04:45:00.274Z"
+}
+```
+
+### Test 6C: Record Bulk Attendance
+
+**Purpose**: Test bulk attendance recording for multiple students.
+
+**Prerequisites**: Create multiple students first (STU001, STU002, STU003 in same class).
+
+1. **Create New Request**
+   - Method: `POST`
+   - URL: `http://localhost:3001/api/attendance/bulk`
+
+2. **Set Headers**
+   - `Content-Type: application/json`
+   - `Authorization: Bearer YOUR_TOKEN_HERE`
+
+3. **Set Request Body** (JSON):
+```json
+{
+  "att_date": "2025-09-14",
+  "period": "Afternoon",
+  "class_name": "Form 1A",
+  "records": [
+    {
+      "student_id": 1,
+      "status": "present"
+    },
+    {
+      "student_id": 2,
+      "status": "absent",
+      "reason_code": "sick",
+      "notes": "Parent called"
+    }
+  ]
+}
+```
+
+### Test 6D: Get All Attendance Records
+
+**Purpose**: List all attendance records with optional filters.
+
+1. **Create New Request**
+   - Method: `GET`
+   - URL: `http://localhost:3001/api/attendance`
+   - Add Authorization header
+
+**Optional Query Parameters**:
+- `?date=2025-09-14` - Filter by specific date
+- `?studentId=1` - Filter by student ID
+- `?className=Form 1A` - Filter by class
+- `?status=present` - Filter by status
+- `?period=Morning` - Filter by period
+
+### Test 6E: Get Student Attendance History
+
+**Purpose**: Get all attendance records for a specific student.
+
+1. **Create New Request**
+   - Method: `GET`
+   - URL: `http://localhost:3001/api/attendance/student/1`
+   - Add Authorization header
+
+### Test 6F: Get Class Attendance
+
+**Purpose**: Get attendance for all students in a specific class.
+
+1. **Create New Request**
+   - Method: `GET`
+   - URL: `http://localhost:3001/api/attendance/class/Form 1A`
+   - Add Authorization header
+
+### Test 6G: Get Daily Attendance Report
+
+**Purpose**: Generate comprehensive daily attendance report.
+
+1. **Create New Request**
+   - Method: `GET`
+   - URL: `http://localhost:3001/api/attendance/reports/daily`
+   - Add Authorization header
+
+---
+
 ## 🔧 Troubleshooting Common Issues
 
 ### Issue 1: "Access denied. Invalid token"
@@ -514,6 +677,20 @@ GET    /api/students/class/:className   - Get students by class
 GET    /api/students/stats              - Database statistics
 ```
 
+### Attendance Management (Requires Auth)
+```
+GET    /api/attendance                  - List attendance records (with filters)
+POST   /api/attendance                  - Record individual attendance
+POST   /api/attendance/bulk             - Record bulk attendance for class
+GET    /api/attendance/:id              - Get attendance record by ID
+GET    /api/attendance/stats            - Attendance statistics
+GET    /api/attendance/student/:id      - Get student's attendance history
+GET    /api/attendance/class/:className - Get class attendance
+GET    /api/attendance/date/:date       - Get attendance by date
+GET    /api/attendance/reports/daily    - Daily attendance report
+GET    /api/attendance/reports/weekly   - Weekly attendance summary
+```
+
 ---
 
 ## 🎯 Testing Checklist
@@ -542,12 +719,29 @@ GET    /api/students/stats              - Database statistics
 - [ ] ⬜ Student update works (`PUT /api/students/:id`)
 - [ ] ⬜ Student deletion works (`DELETE /api/students/:id`)
 
+### Attendance Management - Read Operations
+- [ ] ⬜ Attendance stats endpoint works (`GET /api/attendance/stats`)
+- [ ] ⬜ Attendance listing works (`GET /api/attendance`)
+- [ ] ⬜ Get attendance by ID works (`GET /api/attendance/:id`)
+- [ ] ⬜ Student attendance history works (`GET /api/attendance/student/:id`)
+- [ ] ⬜ Class attendance works (`GET /api/attendance/class/:className`)
+- [ ] ⬜ Date-based attendance works (`GET /api/attendance/date/:date`)
+
+### Attendance Management - Write Operations
+- [ ] ⬜ Individual attendance recording works (`POST /api/attendance`)
+- [ ] ⬜ Bulk attendance recording works (`POST /api/attendance/bulk`)
+
+### Attendance Reports
+- [ ] ⬜ Daily attendance report works (`GET /api/attendance/reports/daily`)
+- [ ] ⬜ Weekly attendance report works (`GET /api/attendance/reports/weekly`)
+
 ### Error Handling Tests
 - [ ] ⬜ Invalid token returns 401
 - [ ] ⬜ Teacher accessing headteacher endpoint returns 403
 - [ ] ⬜ Nonexistent student ID returns 404
 - [ ] ⬜ Invalid JSON format returns 400
 - [ ] ⬜ Missing required fields returns 400
+- [ ] ⬜ Duplicate attendance recording returns 409
 
 ---
 

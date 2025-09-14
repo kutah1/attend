@@ -166,6 +166,316 @@ router.post('/', [
 });
 
 /**
+ * Get database statistics
+ * GET /api/students/stats
+ */
+router.get('/stats', async (req, res) => {
+  try {
+    const localDb = databaseConfig.getLocalConnection();
+    const studentRepository = localDb.getRepository(Student);
+
+    const [
+      totalStudents,
+      activeStudents,
+      classSummary
+    ] = await Promise.all([
+      studentRepository.count({ where: { school_id: req.user.school_id } }),
+      studentRepository.count({ where: { school_id: req.user.school_id, status: 'active' } }),
+      studentRepository
+        .createQueryBuilder('student')
+        .select('student.class_name', 'class_name')
+        .addSelect('COUNT(*)', 'total')
+        .addSelect('SUM(CASE WHEN student.status = "active" THEN 1 ELSE 0 END)', 'active')
+        .where('student.school_id = :schoolId', { schoolId: req.user.school_id })
+        .groupBy('student.class_name')
+        .orderBy('student.class_name', 'ASC')
+        .getRawMany()
+    ]);
+
+    res.json({
+      overview: {
+        total_students: totalStudents,
+        active_students: activeStudents,
+        inactive_students: totalStudents - activeStudents
+      },
+      by_class: classSummary,
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    logger.error('Error retrieving student statistics', {
+      error: error.message,
+      userId: req.user.id,
+      requestId: req.requestId
+    });
+
+    res.status(500).json({
+      error: 'Failed to retrieve statistics',
+      code: 'STATS_ERROR',
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
+/**
+ * Get student by ID
+ * GET /api/students/:id
+ */
+router.get('/:id', [
+  param('id').isInt({ min: 1 }).withMessage('Student ID must be a positive integer')
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        error: 'Validation failed',
+        details: errors.array(),
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    const { id } = req.params;
+    const localDb = databaseConfig.getLocalConnection();
+    const studentRepository = localDb.getRepository(Student);
+
+    const student = await studentRepository.findOne({
+      where: { 
+        id: parseInt(id),
+        school_id: req.user.school_id 
+      }
+    });
+
+    if (!student) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    logger.info('Student retrieved by ID', {
+      studentId: student.id,
+      localId: student.local_id,
+      userId: req.user.id,
+      requestId: req.requestId
+    });
+
+    res.json({
+      student: {
+        id: student.id,
+        local_id: student.local_id,
+        full_name: student.full_name,
+        class_name: student.class_name,
+        student_token: student.student_token.substring(0, 8) + '...', // Partial token for verification
+        status: student.status,
+        created_at: student.created_at,
+        updated_at: student.updated_at,
+        isActive: student.isActive
+      },
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    logger.error('Error retrieving student by ID', {
+      error: error.message,
+      studentId: req.params.id,
+      userId: req.user.id,
+      requestId: req.requestId
+    });
+
+    res.status(500).json({
+      error: 'Failed to retrieve student',
+      code: 'STUDENT_FETCH_ERROR',
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
+/**
+ * Update student by ID
+ * PUT /api/students/:id
+ */
+router.put('/:id', [
+  param('id').isInt({ min: 1 }).withMessage('Student ID must be a positive integer'),
+  body('full_name').optional().isLength({ min: 2, max: 200 }).withMessage('Full name must be 2-200 characters'),
+  body('class_name').optional().notEmpty().withMessage('Class name cannot be empty'),
+  body('status').optional().isIn(['active', 'inactive']).withMessage('Status must be active or inactive')
+], authorize(['headteacher']), async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        error: 'Validation failed',
+        details: errors.array(),
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    const { id } = req.params;
+    const { full_name, class_name, status } = req.body;
+    const localDb = databaseConfig.getLocalConnection();
+    const studentRepository = localDb.getRepository(Student);
+
+    // Find student
+    const student = await studentRepository.findOne({
+      where: { 
+        id: parseInt(id),
+        school_id: req.user.school_id 
+      }
+    });
+
+    if (!student) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    // Update fields if provided
+    const updates = {};
+    if (full_name !== undefined) updates.full_name = full_name;
+    if (class_name !== undefined) {
+      updates.class_name = class_name;
+      // Regenerate class token if class changed
+      updates.class_token = crypto.createHash('sha256')
+        .update(`${class_name}:${req.user.school_id}:class`)
+        .digest('hex');
+    }
+    if (status !== undefined) updates.status = status;
+
+    // Update student
+    await studentRepository.update(
+      { id: parseInt(id), school_id: req.user.school_id },
+      updates
+    );
+
+    // Fetch updated student
+    const updatedStudent = await studentRepository.findOne({
+      where: { 
+        id: parseInt(id),
+        school_id: req.user.school_id 
+      }
+    });
+
+    logger.info('Student updated successfully', {
+      studentId: updatedStudent.id,
+      localId: updatedStudent.local_id,
+      updates: Object.keys(updates),
+      userId: req.user.id,
+      requestId: req.requestId
+    });
+
+    res.json({
+      message: 'Student updated successfully',
+      student: {
+        id: updatedStudent.id,
+        local_id: updatedStudent.local_id,
+        full_name: updatedStudent.full_name,
+        class_name: updatedStudent.class_name,
+        student_token: updatedStudent.student_token.substring(0, 8) + '...', // Partial token for verification
+        status: updatedStudent.status,
+        created_at: updatedStudent.created_at,
+        updated_at: updatedStudent.updated_at,
+        isActive: updatedStudent.isActive
+      },
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    logger.error('Error updating student', {
+      error: error.message,
+      studentId: req.params.id,
+      userId: req.user.id,
+      requestId: req.requestId
+    });
+
+    res.status(500).json({
+      error: 'Failed to update student',
+      code: 'STUDENT_UPDATE_ERROR',
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
+/**
+ * Delete student by ID
+ * DELETE /api/students/:id
+ */
+router.delete('/:id', [
+  param('id').isInt({ min: 1 }).withMessage('Student ID must be a positive integer')
+], authorize(['headteacher']), async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        error: 'Validation failed',
+        details: errors.array(),
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    const { id } = req.params;
+    const localDb = databaseConfig.getLocalConnection();
+    const studentRepository = localDb.getRepository(Student);
+
+    // Find student before deletion
+    const student = await studentRepository.findOne({
+      where: { 
+        id: parseInt(id),
+        school_id: req.user.school_id 
+      }
+    });
+
+    if (!student) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    // Delete student
+    await studentRepository.delete({
+      id: parseInt(id),
+      school_id: req.user.school_id
+    });
+
+    logger.info('Student deleted successfully', {
+      studentId: student.id,
+      localId: student.local_id,
+      fullName: student.full_name,
+      userId: req.user.id,
+      requestId: req.requestId
+    });
+
+    res.json({
+      message: 'Student deleted successfully',
+      deletedStudent: {
+        id: student.id,
+        local_id: student.local_id,
+        full_name: student.full_name
+      },
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    logger.error('Error deleting student', {
+      error: error.message,
+      studentId: req.params.id,
+      userId: req.user.id,
+      requestId: req.requestId
+    });
+
+    res.status(500).json({
+      error: 'Failed to delete student',
+      code: 'STUDENT_DELETE_ERROR',
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
+/**
  * Get students by class
  * GET /api/students/class/:className
  */
@@ -226,58 +536,6 @@ router.get('/class/:className', [
     res.status(500).json({
       error: 'Failed to retrieve students by class',
       code: 'STUDENTS_CLASS_FETCH_ERROR',
-      timestamp: new Date().toISOString()
-    });
-  }
-});
-
-/**
- * Get database statistics
- * GET /api/students/stats
- */
-router.get('/stats', async (req, res) => {
-  try {
-    const localDb = databaseConfig.getLocalConnection();
-    const studentRepository = localDb.getRepository(Student);
-
-    const [
-      totalStudents,
-      activeStudents,
-      classSummary
-    ] = await Promise.all([
-      studentRepository.count({ where: { school_id: req.user.school_id } }),
-      studentRepository.count({ where: { school_id: req.user.school_id, status: 'active' } }),
-      studentRepository
-        .createQueryBuilder('student')
-        .select('student.class_name', 'class_name')
-        .addSelect('COUNT(*)', 'total')
-        .addSelect('SUM(CASE WHEN student.status = "active" THEN 1 ELSE 0 END)', 'active')
-        .where('student.school_id = :schoolId', { schoolId: req.user.school_id })
-        .groupBy('student.class_name')
-        .orderBy('student.class_name', 'ASC')
-        .getRawMany()
-    ]);
-
-    res.json({
-      overview: {
-        total_students: totalStudents,
-        active_students: activeStudents,
-        inactive_students: totalStudents - activeStudents
-      },
-      by_class: classSummary,
-      timestamp: new Date().toISOString()
-    });
-
-  } catch (error) {
-    logger.error('Error retrieving student statistics', {
-      error: error.message,
-      userId: req.user.id,
-      requestId: req.requestId
-    });
-
-    res.status(500).json({
-      error: 'Failed to retrieve statistics',
-      code: 'STATS_ERROR',
       timestamp: new Date().toISOString()
     });
   }

@@ -1,5 +1,6 @@
 const express = require('express');
 const { body, validationResult, param, query } = require('express-validator');
+const { In } = require('typeorm');
 const { authenticate, authorize } = require('../middleware/auth');
 const databaseConfig = require('../config/database');
 const Attendance = require('../entities/Attendance');
@@ -903,7 +904,7 @@ router.post('/bulk', [
     // Validate all students exist and belong to the school (and class if specified)
     const studentIds = records.map(r => r.student_id);
     let studentQuery = {
-      id: studentIds,
+      id: In(studentIds),
       school_id: req.user.school_id
     };
 
@@ -911,8 +912,8 @@ router.post('/bulk', [
       studentQuery.class_name = class_name;
     }
 
-    const students = await studentRepository.findByIds(studentIds, {
-      where: { school_id: req.user.school_id }
+    const students = await studentRepository.find({
+      where: studentQuery
     });
 
     if (students.length !== studentIds.length) {
@@ -927,14 +928,13 @@ router.post('/bulk', [
       });
     }
 
-    // Check for existing attendance records
+    // Check for existing attendance records (unique constraint: school_id, student_token, att_date)
     const studentTokens = students.map(s => s.student_token);
     const existingAttendance = await attendanceRepository.find({
       where: {
-        student_token: studentTokens,
+        student_token: In(studentTokens),
         school_id: req.user.school_id,
-        att_date: att_date,
-        period: period || null
+        att_date: att_date
       }
     });
 

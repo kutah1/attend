@@ -436,6 +436,53 @@ Follow these steps in order to test the complete API workflow:
    }
    ```
 
+#### Get All Available Plans
+
+1. Create a new request:
+   - Method: `GET`
+   - URL: `{{baseUrl}}/admin/plans`
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   [
+     {
+       "plan_code": "free",
+       "name": "Free Plan",
+       "description": "Basic attendance tracking for small schools",
+       "limits": {
+         "max_students": 50,
+         "max_teachers": 5,
+         "max_classes": 3,
+         "features": ["basic_attendance", "basic_reports"]
+       }
+     },
+     {
+       "plan_code": "basic",
+       "name": "Basic Plan",
+       "description": "Standard attendance tracking with additional reporting",
+       "limits": {
+         "max_students": 200,
+         "max_teachers": 20,
+         "max_classes": 10,
+         "features": ["basic_attendance", "advanced_reports", "data_export"]
+       }
+     },
+     {
+       "plan_code": "premium",
+       "name": "Premium Plan",
+       "description": "Comprehensive attendance solution for larger schools",
+       "limits": {
+         "max_students": 1000,
+         "max_teachers": 100,
+         "max_classes": 50,
+         "features": ["all"]
+       }
+     }
+   ]
+   ```
+
 #### Update School's Plan
 
 1. Create a new request:

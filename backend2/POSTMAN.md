@@ -493,8 +493,6 @@ Follow these steps in order to test the complete API workflow:
 
 ### 10. Cloud Synchronization
 
-The API supports local-first operation with cloud synchronization capabilities using Supabase. These endpoints allow for manual synchronization control and status checking.
-
 #### Check Sync Status
 
 1. Create a new request:
@@ -529,11 +527,46 @@ The API supports local-first operation with cloud synchronization capabilities u
    {
      "success": true,
      "message": "Sync to cloud completed",
-     "sync_count": 3
+     "total": 15,
+     "synced": 15,
+     "by_entity": {
+       "schools": 1,
+       "classes": 2,
+       "teachers": 3,
+       "students": 5,
+       "attendance": 3,
+       "auditLogs": 1
+     }
    }
    ```
 
-4. Expected error response if Supabase is unavailable (status code: 503):
+4. Expected response with partial success (status code: 207):
+   ```json
+   {
+     "success": false,
+     "message": "Sync to cloud completed with some errors",
+     "total": 15,
+     "synced": 14,
+     "failed": 1,
+     "by_entity": {
+       "schools": 1,
+       "classes": 2,
+       "teachers": 3,
+       "students": 4,
+       "attendance": 3,
+       "auditLogs": 1
+     },
+     "errors": [
+       {
+         "entity": "student",
+         "id": "student-123",
+         "error": "Record already exists"
+       }
+     ]
+   }
+   ```
+
+5. Expected error response if Supabase is unavailable (status code: 503):
    ```json
    {
      "success": false,
@@ -627,6 +660,8 @@ The API supports local-first operation with cloud synchronization capabilities u
      }
    }
    ```
+
+
 
 ## Tips for Efficient Testing
 

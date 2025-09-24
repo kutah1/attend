@@ -42,14 +42,28 @@ try {
 class SupabaseService {
   static async syncSchool(school) {
     try {
+      // Generate a slug if not provided (required by Supabase schema)
+      const slug = school.slug || school.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      
       // Format data for Supabase (non-PII only)
       const schoolData = {
         id: school.id,
-        name: school.name, 
+        name: school.name,
+        slug: slug,  // Add required slug field
         plan_code: school.plan_code || 'free',
         created_at: new Date().toISOString()
       };
       
+      // Check if school already exists
+      const { data: existingSchool } = await supabase
+        .from('schools')
+        .select('id')
+        .eq('id', school.id)
+        .maybeSingle();
+        
       // Insert or update in Supabase
       const { data, error } = await supabase
         .from('schools')
@@ -128,7 +142,7 @@ class SupabaseService {
       
       // Insert or update in Supabase
       const { data, error } = await supabase
-        .from('students')
+        .from('students_cloud')
         .upsert(studentData, { onConflict: 'id' });
       
       if (error) throw error;
@@ -210,7 +224,20 @@ class SupabaseService {
         created_at: logEntry.timestamp || new Date().toISOString()
       };
       
-      // Insert in Supabase (audit logs are append-only)
+      // First check if this log entry already exists to avoid duplicate key errors
+      const { data: existingLog } = await supabase
+        .from('audit_logs')
+        .select('id')
+        .eq('id', logData.id)
+        .maybeSingle();
+        
+      // If log entry already exists, skip it
+      if (existingLog) {
+        console.log(`Audit log ${logData.id} already exists in Supabase, skipping`);
+        return existingLog;
+      }
+      
+      // Otherwise insert the new log entry
       const { data, error } = await supabase
         .from('audit_logs')
         .insert(logData);
@@ -297,7 +324,7 @@ class SupabaseService {
       
       // Sync students
       const { data: students, error: studentsError } = await supabase
-        .from('students')
+        .from('students_cloud')
         .select('*');
       
       if (studentsError) throw studentsError;
@@ -390,15 +417,216 @@ class SupabaseService {
     const db = await getDbConnection();
     
     try {
-      // Get all audit logs that haven't been synced
-      const auditLogs = await db.all('SELECT * FROM audit_logs');
+      let totalCount = 0;
+      let successCount = 0;
+      let errorCount = 0;
+      let errors = [];
+      let syncedEntities = {
+        schools: 0,
+        classes: 0,
+        teachers: 0,
+        students: 0,
+        attendance: 0,
+        auditLogs: 0
+      };
+
+      console.log('Starting comprehensive sync to Supabase...');
       
-      // Sync each audit log
-      for (const log of auditLogs) {
-        await this.syncAuditLog(log);
+      // 1. Sync Schools FIRST (since other entities depend on them)
+      console.log('Syncing schools...');
+      const schools = await db.all('SELECT * FROM schools');
+      totalCount += schools.length;
+      
+      // Use Promise.all for schools to make sure they're all synced before proceeding to dependent entities
+      const schoolResults = await Promise.allSettled(
+        schools.map(async (school) => {
+          try {
+            await this.syncSchool(school);
+            return { success: true, id: school.id };
+          } catch (err) {
+            console.error(`Failed to sync school ${school.id}:`, err.message);
+            return { success: false, id: school.id, error: err.message };
+          }
+        })
+      );
+      
+      // Process school sync results
+      const successfulSchoolIds = [];
+      schoolResults.forEach(result => {
+        if (result.value.success) {
+          successCount++;
+          syncedEntities.schools++;
+          successfulSchoolIds.push(result.value.id);
+        } else {
+          errorCount++;
+          errors.push({
+            entity: 'school',
+            id: result.value.id,
+            error: result.value.error
+          });
+        }
+      });
+      
+      // Wait a second to ensure schools are committed in Supabase
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      // 2. Sync Classes - only for schools that were successfully synced
+      console.log('Syncing classes...');
+      const classes = await db.all('SELECT * FROM classes WHERE school_id IN (' + 
+        successfulSchoolIds.map(() => '?').join(',') + ')', 
+        [...successfulSchoolIds]
+      );
+      totalCount += classes.length;
+      
+      // Track successfully synced class IDs for student sync later
+      const successfulClassIds = [];
+      
+      for (const cls of classes) {
+        try {
+          await this.syncClass(cls);
+          successCount++;
+          syncedEntities.classes++;
+          successfulClassIds.push(cls.id);
+        } catch (err) {
+          console.error(`Failed to sync class ${cls.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'class',
+            id: cls.id,
+            error: err.message
+          });
+        }
       }
       
-      return { success: true, count: auditLogs.length };
+      // Wait a moment to ensure classes are committed
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      // 3. Sync Teachers - only for schools that were successfully synced
+      console.log('Syncing teachers...');
+      const teachers = await db.all('SELECT * FROM teachers WHERE school_id IN (' + 
+        successfulSchoolIds.map(() => '?').join(',') + ')', 
+        [...successfulSchoolIds]
+      );
+      totalCount += teachers.length;
+      
+      for (const teacher of teachers) {
+        try {
+          await this.syncTeacher(teacher);
+          successCount++;
+          syncedEntities.teachers++;
+        } catch (err) {
+          console.error(`Failed to sync teacher ${teacher.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'teacher',
+            id: teacher.id,
+            error: err.message
+          });
+        }
+      }
+      
+      // 4. Sync Students - only with valid school and class references
+      console.log('Syncing students...');
+      let studentsQuery = 'SELECT * FROM students WHERE school_id IN (' + 
+        successfulSchoolIds.map(() => '?').join(',') + ')';
+      let queryParams = [...successfulSchoolIds];
+      
+      if (successfulClassIds.length > 0) {
+        studentsQuery += ' AND (class_id IS NULL OR class_id IN (' + 
+          successfulClassIds.map(() => '?').join(',') + '))';
+        queryParams = [...queryParams, ...successfulClassIds];
+      } else {
+        studentsQuery += ' AND class_id IS NULL';
+      }
+      
+      const students = await db.all(studentsQuery, queryParams);
+      totalCount += students.length;
+      
+      for (const student of students) {
+        try {
+          await this.syncStudent(student);
+          successCount++;
+          syncedEntities.students++;
+        } catch (err) {
+          console.error(`Failed to sync student ${student.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'student',
+            id: student.id,
+            error: err.message
+          });
+        }
+      }
+      
+      // 5. Sync Attendance - only with valid student references
+      console.log('Syncing attendance...');
+      const studentCodes = students.map(s => s.student_code);
+      
+      let attendanceQuery = 'SELECT * FROM attendance';
+      if (studentCodes.length > 0) {
+        attendanceQuery += ' WHERE student_code IN (' + 
+          studentCodes.map(() => '?').join(',') + ')';
+      } else {
+        // No valid students to reference, skip attendance
+        console.log('No valid students to reference, skipping attendance');
+      }
+      
+      const attendanceRecords = studentCodes.length > 0 ? 
+        await db.all(attendanceQuery, studentCodes) : [];
+      totalCount += attendanceRecords.length;
+      
+      for (const record of attendanceRecords) {
+        try {
+          await this.syncAttendance(record);
+          successCount++;
+          syncedEntities.attendance++;
+        } catch (err) {
+          console.error(`Failed to sync attendance record ${record.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'attendance',
+            id: record.id,
+            error: err.message
+          });
+        }
+      }
+      
+      // 6. Sync Audit Logs
+      console.log('Syncing audit logs...');
+      const auditLogs = await db.all('SELECT * FROM audit_logs');
+      totalCount += auditLogs.length;
+      
+      for (const log of auditLogs) {
+        try {
+          await this.syncAuditLog(log);
+          successCount++;
+          syncedEntities.auditLogs++;
+        } catch (err) {
+          console.error(`Failed to sync audit log ${log.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'auditLog',
+            id: log.id,
+            error: err.message
+          });
+        }
+      }
+      
+      console.log('Sync completed. Results:', {
+        total: totalCount,
+        success: successCount,
+        failed: errorCount,
+        byEntity: syncedEntities
+      });
+      
+      return { 
+        success: errorCount === 0,
+        total: totalCount,
+        synced: successCount,
+        failed: errorCount,
+        by_entity: syncedEntities,
+        errors: errors.length > 0 ? errors : undefined
+      };
     } catch (error) {
       console.error('Error syncing pending changes:', error);
       throw error;

@@ -24,11 +24,26 @@ router.post('/push', async (req, res) => {
     
     const result = await SupabaseService.syncPendingChanges();
     
-    res.status(200).json({
-      success: true,
-      message: 'Sync to cloud completed',
-      sync_count: result.count
-    });
+    // Check if there were any failures
+    if (result.failed > 0) {
+      res.status(207).json({
+        success: result.success,
+        message: 'Sync to cloud completed with some errors',
+        total: result.total,
+        synced: result.synced,
+        failed: result.failed,
+        by_entity: result.by_entity,
+        errors: result.errors
+      });
+    } else {
+      res.status(200).json({
+        success: true,
+        message: 'Sync to cloud completed',
+        total: result.total,
+        synced: result.synced,
+        by_entity: result.by_entity
+      });
+    }
   } catch (error) {
     console.error('Error in sync/push:', error);
     res.status(500).json({ error: 'Failed to sync to cloud', details: error.message });

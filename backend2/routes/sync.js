@@ -51,6 +51,57 @@ router.post('/push', async (req, res) => {
 });
 
 /**
+ * Sync a single item to the cloud
+ * POST /sync/push/item
+ */
+router.post('/push/item', async (req, res) => {
+  try {
+    // Check if Supabase is available before attempting sync
+    if (!req.isSupabaseAvailable) {
+      return res.status(503).json({
+        success: false,
+        error: 'Cloud sync unavailable',
+        message: 'Supabase connection is currently unavailable. Please try again later.'
+      });
+    }
+    
+    const { entity, operation, data } = req.body;
+    
+    // Validate input
+    if (!entity || !operation || !data) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid request',
+        message: 'Entity, operation, and data are required'
+      });
+    }
+    
+    // Use Supabase service to sync this specific item
+    const result = await SupabaseService.syncItem(entity, operation, data);
+    
+    // Log the action
+    await AuditService.logSync({
+      entity,
+      action: `SYNC_${operation.toUpperCase()}`,
+      details: `Synced ${entity} with ID ${data.id || JSON.stringify(data)}`
+    });
+    
+    res.status(200).json({
+      success: true,
+      message: `Successfully synced ${entity}`,
+      result
+    });
+  } catch (error) {
+    console.error('Error in sync/push/item:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to sync item to cloud',
+      details: error.message
+    });
+  }
+});
+
+/**
  * Trigger manual sync from cloud to local
  * POST /sync/pull
  */

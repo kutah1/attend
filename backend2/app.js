@@ -15,6 +15,7 @@ import backupRoutes from './routes/backup.js';
 import adminRoutes from './routes/admin.js';
 import gamificationRoutes from './routes/gamification.js';
 import syncRoutes from './routes/sync.js';
+import authRoutes from './routes/auth.js';
 
 // Middleware imports
 import supabaseMiddleware from './middleware/supabaseMiddleware.js';
@@ -42,6 +43,8 @@ app.use('/backup', backupRoutes);
 app.use('/admin', adminRoutes);
 app.use('/gamification', gamificationRoutes);
 app.use('/sync', syncRoutes);
+app.use('/auth', authRoutes);
+app.use('/auth', authRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

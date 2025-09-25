@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import authService from '../services/auth';
 
-// Mock users for demonstration
+// Note: Mock users are kept as fallback for development/testing
 const MOCK_USERS = [
   {
     id: '1',
@@ -38,6 +39,9 @@ const MOCK_USERS = [
   }
 ];
 
+// Environment flag to determine if we should use mock data (for development)
+const USE_MOCK_AUTH = false; // Set to false to use real API
+
 export const useAuthStore = create(
   persist(
     (set) => ({
@@ -51,47 +55,83 @@ export const useAuthStore = create(
         set({ isLoading: true, error: null });
 
         try {
-          // Simulate API call delay
-          await new Promise(resolve => setTimeout(resolve, 1500));
+          // Real API authentication
+          if (!USE_MOCK_AUTH) {
+            const userData = await authService.login(credentials);
+            
+            // Format user data from API response
+            const user = {
+              id: userData.id,
+              email: userData.email,
+              name: userData.full_name,
+              role: userData.role,
+              avatar: userData.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(userData.full_name)}`,
+              phone: userData.phone || '',
+              employeeId: userData.teacher_code || '',
+              createdAt: userData.created_at,
+              lastLogin: new Date().toISOString(),
+              token: userData.token
+            };
 
-          // Find user by email (mock authentication)
-          const user = MOCK_USERS.find(u => u.email === credentials.email);
+            set({
+              user,
+              isAuthenticated: true,
+              isLoading: false,
+              error: null
+            });
+            
+            return user;
+          } 
+          
+          // Mock authentication (fallback for development)
+          else {
+            // Simulate API call delay
+            await new Promise(resolve => setTimeout(resolve, 1500));
 
-          if (!user) {
-            throw new Error('Invalid email or password');
+            // Find user by email (mock authentication)
+            const user = MOCK_USERS.find(u => u.email === credentials.email);
+
+            if (!user) {
+              throw new Error('Invalid email or password');
+            }
+
+            // For demo purposes, any password works
+            if (!credentials.password) {
+              throw new Error('Password is required');
+            }
+
+            // Update last login
+            const updatedUser = {
+              ...user,
+              lastLogin: new Date().toISOString()
+            };
+
+            set({
+              user: updatedUser,
+              isAuthenticated: true,
+              isLoading: false,
+              error: null
+            });
+            
+            return updatedUser;
           }
-
-          // In a real app, you would verify the password here
-          // For demo purposes, any password works
-          if (!credentials.password) {
-            throw new Error('Password is required');
-          }
-
-          // Update last login
-          const updatedUser = {
-            ...user,
-            lastLogin: new Date().toISOString()
-          };
-
-          set({
-            user: updatedUser,
-            isAuthenticated: true,
-            isLoading: false,
-            error: null
-          });
-
         } catch (error) {
           set({
             user: null,
             isAuthenticated: false,
             isLoading: false,
-            error: error instanceof Error ? error.message : 'Login failed'
+            error: error.message || 'Login failed'
           });
           throw error;
         }
       },
 
       logout: () => {
+        // Use auth service to clear token from storage
+        if (!USE_MOCK_AUTH) {
+          authService.logout();
+        }
+        
         set({
           user: null,
           isAuthenticated: false,

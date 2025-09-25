@@ -1,10 +1,18 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
+import { ToastContainer } from 'react-toastify';
 import { useAuthStore } from './store/authStore';
 
 // Import components
 import ProtectedRoute from './components/ProtectedRoute';
+import OfflineBanner from './components/ui/OfflineBanner';
+
+// Development tools (only included in dev environment)
+const isDev = import.meta.env.DEV;
+const BackendConnectionTest = isDev 
+  ? React.lazy(() => import('./components/dev/BackendConnectionTest'))
+  : null;
 
 // Import pages
 import LoginPage from './pages/LoginPage';
@@ -13,8 +21,11 @@ import TeacherDashboard from './pages/TeacherDashboard';
 
 const App = () => {
   return (
-    <Router>
-      <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 flex flex-col">
+      {/* Offline status banner */}
+      <OfflineBanner />
+      
+      <div className="flex-grow">
         <Routes>
           {/* Public Routes */}
           <Route path="/login" element={<LoginPage />} />
@@ -46,7 +57,7 @@ const App = () => {
           <Route path="*" element={<DashboardRedirect />} />
         </Routes>
 
-        {/* Toast Notifications */}
+        {/* Toast Notifications - Sonner (legacy) */}
         <Toaster 
           position="top-right" 
           richColors 
@@ -60,8 +71,28 @@ const App = () => {
             },
           }}
         />
+        
+        {/* React-Toastify for new notifications */}
+        <ToastContainer 
+          position="bottom-right"
+          autoClose={5000}
+          hideProgressBar={false}
+          newestOnTop
+          closeOnClick
+          rtl={false}
+          pauseOnFocusLoss
+          draggable
+          pauseOnHover
+        />
+        
+        {/* Development tools */}
+        {isDev && (
+          <React.Suspense fallback={<div />}>
+            <BackendConnectionTest />
+          </React.Suspense>
+        )}
       </div>
-    </Router>
+    </div>
   );
 };
 

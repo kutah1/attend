@@ -3,6 +3,11 @@ import AuditLog from '../models/AuditLog.js';
 
 export const createSchool = async (req, res) => {
   try {
+    // Check if req.body exists
+    if (!req.body) {
+      return res.status(400).json({ error: 'Request body is missing' });
+    }
+    
     const { name, plan_code } = req.body;
     
     // Validate input

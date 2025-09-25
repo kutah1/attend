@@ -40,6 +40,53 @@ try {
 }
 
 class SupabaseService {
+  /**
+   * Sync an individual item to Supabase
+   * @param {string} entity - Entity type (schools, classes, teachers, students, attendance)
+   * @param {string} operation - Operation type (create, update, delete)
+   * @param {Object} data - Entity data
+   * @returns {Promise<Object>} Sync result
+   */
+  static async syncItem(entity, operation, data) {
+    try {
+      console.log(`Syncing individual ${entity} (${operation}):`, data.id || data);
+      
+      if (operation === 'delete') {
+        // Handle delete operation
+        // Not implemented in MVP - would delete from Supabase
+        console.warn('Delete operation not fully implemented in MVP');
+        return { success: true, message: 'Delete operations are recorded but not propagated to cloud in MVP' };
+      }
+      
+      // For create/update, map to the appropriate sync method
+      switch (entity) {
+        case 'schools':
+          return await this.syncSchool(data);
+        
+        case 'classes':
+          return await this.syncClass(data);
+        
+        case 'teachers':
+          return await this.syncTeacher(data);
+        
+        case 'students':
+          return await this.syncStudent(data);
+        
+        case 'attendance':
+          return await this.syncAttendance(data);
+        
+        case 'audit_logs':
+          return await this.syncAuditLog(data);
+        
+        default:
+          throw new Error(`Unknown entity type: ${entity}`);
+      }
+    } catch (error) {
+      console.error(`Error syncing ${entity} item:`, error);
+      throw error;
+    }
+  }
+
   static async syncSchool(school) {
     try {
       // Generate a slug if not provided (required by Supabase schema)

@@ -14,9 +14,19 @@ class Teacher {
     const teacherCode = `TCHR-${String(teacherCount.count + 1).padStart(3, '0')}`;
     
     try {
+      // Include PII fields (full_name, email, phone) if provided
       await db.run(
-        'INSERT INTO teachers (id, teacher_code, role, school_id, approved) VALUES (?, ?, ?, ?, ?)',
-        [id, teacherCode, teacherData.role || 'teacher', teacherData.school_id, false]
+        'INSERT INTO teachers (id, teacher_code, role, school_id, approved, full_name, email, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          id, 
+          teacherCode, 
+          teacherData.role || 'teacher', 
+          teacherData.school_id, 
+          false,
+          teacherData.full_name || null,
+          teacherData.email || null,
+          teacherData.phone || null
+        ]
       );
       
       const teacher = await db.get('SELECT * FROM teachers WHERE id = ?', [id]);

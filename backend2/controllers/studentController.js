@@ -5,7 +5,7 @@ import AuditLog from '../models/AuditLog.js';
 
 export const createStudent = async (req, res) => {
   try {
-    const { class_id, school_id } = req.body;
+    const { class_id, school_id, first_name, last_name } = req.body;
     
     // Validate input
     if (!class_id || !school_id) {
@@ -24,12 +24,14 @@ export const createStudent = async (req, res) => {
       return res.status(404).json({ error: 'Class not found' });
     }
     
-    // In a real app, we would store PII locally only
-    // For simplicity in this MVP, we'll just handle the non-PII data
+    // Store both PII and non-PII data in local SQLite database
+    // PII fields (first_name, last_name) will be excluded during Supabase sync
     
     const student = await Student.create({
       class_id,
-      school_id
+      school_id,
+      first_name,
+      last_name
     });
     
     // Log the action

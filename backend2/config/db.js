@@ -32,7 +32,7 @@ async function initDatabase() {
     CREATE TABLE IF NOT EXISTS schools (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      plan_code TEXT DEFAULT 'free',
+      plan_code TEXT CHECK(plan_code IN ('free', 'pro')) DEFAULT 'free',
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -85,6 +85,29 @@ async function initDatabase() {
       details TEXT,
       timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (school_id) REFERENCES schools(id)
+    );
+
+    -- Plan Events table
+    CREATE TABLE IF NOT EXISTS plan_events (
+      id TEXT PRIMARY KEY,
+      school_id TEXT NOT NULL,
+      plan_code TEXT CHECK(plan_code IN ('free', 'pro')) NOT NULL DEFAULT 'free',
+      processed BOOLEAN DEFAULT FALSE,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (school_id) REFERENCES schools(id)
+    );
+
+    -- Usage Counters table
+    CREATE TABLE IF NOT EXISTS usage_counters (
+      id TEXT PRIMARY KEY,
+      school_id TEXT NOT NULL,
+      month_year TEXT NOT NULL, -- e.g. '2025-09'
+      csv_exports INTEGER NOT NULL DEFAULT 0,
+      classes_created INTEGER NOT NULL DEFAULT 0,
+      teachers_created INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (school_id) REFERENCES schools(id),
+      UNIQUE(school_id, month_year)
     );
   `);
   

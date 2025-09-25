@@ -77,6 +77,12 @@ class SupabaseService {
         
         case 'audit_logs':
           return await this.syncAuditLog(data);
+          
+        case 'plan_events':
+          return await this.syncPlanEvent(data);
+          
+        case 'usage_counters':
+          return await this.syncUsageCounter(data);
         
         default:
           throw new Error(`Unknown entity type: ${entity}`);
@@ -95,21 +101,42 @@ class SupabaseService {
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
       
+      // Validate plan_code - ensure it's either 'free' or 'pro'
+      const validPlan = ['free', 'pro'].includes(school.plan_code?.toLowerCase()) 
+        ? school.plan_code.toLowerCase() 
+        : 'free';
+      
       // Format data for Supabase (non-PII only)
       const schoolData = {
         id: school.id,
         name: school.name,
         slug: slug,  // Add required slug field
-        plan_code: school.plan_code || 'free',
+        plan_code: validPlan,
         created_at: new Date().toISOString()
       };
       
-      // Check if school already exists
+      // Check if school already exists with possibly different plan
       const { data: existingSchool } = await supabase
         .from('schools')
-        .select('id')
+        .select('id, plan_code')
         .eq('id', school.id)
         .maybeSingle();
+      
+      if (existingSchool && existingSchool.plan_code) {
+        // Keep the plan from Supabase as source of truth
+        schoolData.plan_code = existingSchool.plan_code;
+        
+        // Also update local database with plan from Supabase
+        const db = await getDbConnection();
+        try {
+          await db.run(
+            'UPDATE schools SET plan_code = ? WHERE id = ?',
+            [existingSchool.plan_code, school.id]
+          );
+        } finally {
+          await db.close();
+        }
+      }
         
       // Insert or update in Supabase
       const { data, error } = await supabase
@@ -298,6 +325,112 @@ class SupabaseService {
     }
   }
   
+  /**
+   * Sync a plan event to Supabase
+   * @param {Object} planEvent - Plan event data
+   * @returns {Promise<Object>} Sync result
+   */
+  static async syncPlanEvent(planEvent) {
+    try {
+      // Ensure plan_code is valid ('free' or 'pro')
+      const validPlan = ['free', 'pro'].includes(planEvent.plan_code?.toLowerCase()) 
+        ? planEvent.plan_code.toLowerCase() 
+        : 'free';
+      
+      // Format data for Supabase
+      const planEventData = {
+        id: planEvent.id || uuidv4(),
+        school_id: planEvent.school_id,
+        plan_code: validPlan,
+        processed: planEvent.processed || false,
+        created_at: planEvent.created_at || new Date().toISOString()
+      };
+      
+      // Check if plan event already exists
+      const { data: existingEvent } = await supabase
+        .from('plan_events')
+        .select('id')
+        .eq('id', planEventData.id)
+        .maybeSingle();
+        
+      // If event already exists, update it
+      if (existingEvent) {
+        const { data, error } = await supabase
+          .from('plan_events')
+          .update(planEventData)
+          .eq('id', planEventData.id);
+        
+        if (error) throw error;
+        return data;
+      }
+      
+      // Otherwise insert the new plan event
+      const { data, error } = await supabase
+        .from('plan_events')
+        .insert(planEventData);
+      
+      if (error) throw error;
+      
+      return data;
+    } catch (error) {
+      console.error('Error syncing plan event to Supabase:', error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Sync usage counter to Supabase
+   * @param {Object} usageCounter - Usage counter data
+   * @returns {Promise<Object>} Sync result
+   */
+  static async syncUsageCounter(usageCounter) {
+    try {
+      // Format data for Supabase
+      const counterData = {
+        id: usageCounter.id || uuidv4(),
+        school_id: usageCounter.school_id,
+        month_year: usageCounter.month_year,
+        csv_exports: usageCounter.csv_exports || 0,
+        classes_created: usageCounter.classes_created || 0,
+        teachers_created: usageCounter.teachers_created || 0,
+        created_at: usageCounter.created_at || new Date().toISOString()
+      };
+      
+      // Check if counter record already exists
+      const { data: existingCounter } = await supabase
+        .from('usage_counters')
+        .select('id')
+        .eq('school_id', counterData.school_id)
+        .eq('month_year', counterData.month_year)
+        .maybeSingle();
+        
+      // If record exists, update it
+      if (existingCounter) {
+        counterData.id = existingCounter.id; // Ensure we use existing ID
+        
+        const { data, error } = await supabase
+          .from('usage_counters')
+          .update(counterData)
+          .eq('id', counterData.id);
+        
+        if (error) throw error;
+        return data;
+      }
+      
+      // Otherwise insert the new counter record
+      const { data, error } = await supabase
+        .from('usage_counters')
+        .insert(counterData);
+      
+      if (error) throw error;
+      
+      return data;
+    } catch (error) {
+      console.error('Error syncing usage counter to Supabase:', error);
+      throw error;
+    }
+  }
+  
   // Fetch data from Supabase and sync locally
   static async syncFromSupabase() {
     const db = await getDbConnection();
@@ -474,7 +607,9 @@ class SupabaseService {
         teachers: 0,
         students: 0,
         attendance: 0,
-        auditLogs: 0
+        auditLogs: 0,
+        planEvents: 0,
+        usageCounters: 0
       };
 
       console.log('Starting comprehensive sync to Supabase...');
@@ -654,6 +789,54 @@ class SupabaseService {
           errors.push({
             entity: 'auditLog',
             id: log.id,
+            error: err.message
+          });
+        }
+      }
+      
+      // 7. Sync Plan Events - these should be linked to valid schools
+      console.log('Syncing plan events...');
+      const planEvents = await db.all('SELECT * FROM plan_events WHERE school_id IN (' + 
+        successfulSchoolIds.map(() => '?').join(',') + ')', 
+        [...successfulSchoolIds]
+      );
+      totalCount += planEvents.length;
+      
+      for (const event of planEvents) {
+        try {
+          await this.syncPlanEvent(event);
+          successCount++;
+          syncedEntities.planEvents++;
+        } catch (err) {
+          console.error(`Failed to sync plan event ${event.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'planEvent',
+            id: event.id,
+            error: err.message
+          });
+        }
+      }
+      
+      // 8. Sync Usage Counters - these should be linked to valid schools
+      console.log('Syncing usage counters...');
+      const usageCounters = await db.all('SELECT * FROM usage_counters WHERE school_id IN (' + 
+        successfulSchoolIds.map(() => '?').join(',') + ')', 
+        [...successfulSchoolIds]
+      );
+      totalCount += usageCounters.length;
+      
+      for (const counter of usageCounters) {
+        try {
+          await this.syncUsageCounter(counter);
+          successCount++;
+          syncedEntities.usageCounters++;
+        } catch (err) {
+          console.error(`Failed to sync usage counter ${counter.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'usageCounter',
+            id: counter.id,
             error: err.message
           });
         }

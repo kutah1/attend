@@ -14,9 +14,17 @@ class Student {
     const studentCode = `STU-${String(studentCount.count + 1).padStart(3, '0')}`;
     
     try {
+      // Include PII fields (first_name, last_name) if provided
       await db.run(
-        'INSERT INTO students (id, student_code, class_id, school_id) VALUES (?, ?, ?, ?)',
-        [id, studentCode, studentData.class_id, studentData.school_id]
+        'INSERT INTO students (id, student_code, class_id, school_id, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?)',
+        [
+          id, 
+          studentCode, 
+          studentData.class_id, 
+          studentData.school_id,
+          studentData.first_name || null,
+          studentData.last_name || null
+        ]
       );
       
       const student = await db.get('SELECT * FROM students WHERE id = ?', [id]);

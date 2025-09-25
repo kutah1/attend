@@ -1,3 +1,5 @@
+Skip this file and go to the Errors.md file to understand what I want
+
 # How to Use Me: A Guide to Your AI Software Engineering Partner
 
 Welcome! I am Gemini, a large language model from Google, integrated directly into your command-line interface (CLI). This guide will help you understand how to work with me effectively to build, debug, and improve your software projects.

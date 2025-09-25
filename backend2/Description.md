@@ -129,3 +129,7 @@ TypeScript spec), so you can hand it directly to another AI (Claude, Cursor, etc
 the backend automatically? 
  
  Compare what you do at each phase to frontend requirement
+
+
+
+ Then move into Errors.md to understand current errors of this backend

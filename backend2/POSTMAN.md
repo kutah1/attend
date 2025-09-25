@@ -19,6 +19,7 @@ This guide provides detailed instructions for testing all endpoints of the Atten
   - [9. Backup and Restore](#9-backup-and-restore)
   - [10. Cloud Synchronization](#10-cloud-synchronization)
   - [11. Gamification](#11-gamification)
+  - [12. Authentication](#12-authentication)
 
 ## Getting Started
 
@@ -655,6 +656,49 @@ Follow these steps in order to test the complete API workflow:
    }
    ```
 
+#### Sync Single Item to Cloud
+
+1. Create a new request:
+   - Method: `POST`
+   - URL: `{{baseUrl}}/sync/push/item`
+   - Headers: `Content-Type: application/json`
+   - Body (raw JSON):
+     ```json
+     {
+       "entity": "student",
+       "operation": "insert",
+       "data": {
+         "id": "student_id",
+         "student_code": "STU-001",
+         "class_id": "class_id",
+         "school_id": "school_id"
+       }
+     }
+     ```
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "success": true,
+     "message": "Successfully synced student",
+     "result": {
+       "id": "student_id",
+       "student_code": "STU-001"
+     }
+   }
+   ```
+
+4. Expected error response if Supabase is unavailable (status code: 503):
+   ```json
+   {
+     "success": false,
+     "error": "Cloud sync unavailable",
+     "message": "Supabase connection is currently unavailable. Please try again later."
+   }
+   ```
+
 ### 11. Gamification
 
 #### Get Teacher Leaderboard
@@ -708,7 +752,106 @@ Follow these steps in order to test the complete API workflow:
    }
    ```
 
+### 12. Authentication
 
+#### Login
+
+1. Create a new request:
+   - Method: `POST`
+   - URL: `{{baseUrl}}/auth/login`
+   - Headers: `Content-Type: application/json`
+   - Body (raw JSON):
+     ```json
+     {
+       "username": "{{teacherCode}}",
+       "password": "password123"
+     }
+     ```
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "id": "teacher_id",
+     "role": "teacher",
+     "teacher_code": "TCHR-001",
+     "school_id": "school_id",
+     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+   }
+   ```
+
+4. Save the token from the response:
+   - Right-click on the token value in the response.
+   - Select "Set as variable" > "Development" > "authToken".
+   - Add it as a Bearer token to your future requests.
+
+#### Verify Token
+
+1. Create a new request:
+   - Method: `GET`
+   - URL: `{{baseUrl}}/auth/verify`
+   - Authorization: Type "Bearer Token", Token "{{authToken}}"
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "valid": true,
+     "user": {
+       "id": "teacher_id",
+       "role": "teacher",
+       "teacher_code": "TCHR-001",
+       "school_id": "school_id"
+     }
+   }
+   ```
+
+#### Get User Profile
+
+1. Create a new request:
+   - Method: `GET`
+   - URL: `{{baseUrl}}/auth/profile`
+   - Authorization: Type "Bearer Token", Token "{{authToken}}"
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "id": "teacher_id",
+     "email": "john@example.com",
+     "full_name": "John Doe",
+     "role": "teacher",
+     "teacher_code": "TCHR-001",
+     "school_id": "school_id"
+   }
+   ```
+
+#### Change Password
+
+1. Create a new request:
+   - Method: `POST`
+   - URL: `{{baseUrl}}/auth/change-password`
+   - Headers: `Content-Type: application/json`
+   - Authorization: Type "Bearer Token", Token "{{authToken}}"
+   - Body (raw JSON):
+     ```json
+     {
+       "currentPassword": "password123",
+       "newPassword": "newPassword456"
+     }
+     ```
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "message": "Password updated successfully"
+   }
+   ```
 
 ## Tips for Efficient Testing
 

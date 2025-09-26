@@ -1,4 +1,5 @@
-Skip this file and go to the Errors.md file to understand what I want
+Put your plan in a new readme file to fix the backend but first read the Errors.md in the backend2 folder into a new readme file  and be systematic about it and
+skip this file to go through that process
 
 # How to Use Me: A Guide to Your AI Software Engineering Partner
 

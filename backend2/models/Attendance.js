@@ -15,43 +15,40 @@ class Attendance {
         [attendanceData.student_code, attendanceData.date]
       );
       
-      // Add timestamps for conflict resolution
-      attendanceData.local_updated_at = new Date().toISOString();
-      attendanceData.updated_at = attendanceData.local_updated_at;
+            // Add timestamps for conflict resolution
+            attendanceData.local_updated_at = new Date().toISOString();
       
-      // Handle conflict resolution if needed
-      if (existingRecord) {
-        // Check for conflicts
-        const resolution = await ConflictResolver.resolveAttendanceConflict({
-          ...attendanceData,
-          id: existingRecord.id
-        });
-        
-        if (resolution.conflict) {
-          // Return conflict data
-          return { 
-            conflict: true,
-            current: resolution.current
-          };
-        }
-        
-        // Save old record to audit log before updating
-        await AuditService.log({
-          school_id: attendanceData.school_id,
-          actor: attendanceData.teacher_code,
-          action: 'UPDATE_ATTENDANCE',
-          details: {
-            old_record: existingRecord,
-            new_status: attendanceData.status
-          }
-        });
-        
-        // Update existing record
-        await db.run(
-          'UPDATE attendance SET status = ?, teacher_code = ?, updated_at = ? WHERE id = ?',
-          [attendanceData.status, attendanceData.teacher_code, attendanceData.updated_at, existingRecord.id]
-        );
-        
+            // Handle conflict resolution if needed
+            if (existingRecord) {
+              // Check for conflicts
+              const resolution = await ConflictResolver.resolveAttendanceConflict({
+                ...attendanceData,
+                id: existingRecord.id
+              });
+      
+              if (resolution.conflict) {
+                // Return conflict data
+                return {
+                  conflict: true,
+                  current: resolution.current
+                };
+              }
+      
+              // Save old record to audit log before updating
+              await AuditService.log({
+                school_id: attendanceData.school_id,
+                actor: attendanceData.actor, // Corrected actor
+                action: 'UPDATE_ATTENDANCE',
+                details: {
+                  old_record: existingRecord,
+                  new_status: attendanceData.status
+                }
+              });
+      
+              await db.run(
+                'UPDATE attendance SET status = ?, teacher_code = ?, local_updated_at = ?, notes = ? WHERE id = ?',
+                [attendanceData.status, attendanceData.teacher_code, attendanceData.local_updated_at, attendanceData.notes, existingRecord.id]
+              );        
         const updatedRecord = await db.get('SELECT * FROM attendance WHERE id = ?', [existingRecord.id]);
         
         // Sync to cloud
@@ -63,16 +60,16 @@ class Attendance {
         
         return updatedRecord;
       } else {
-        // Create new record
         await db.run(
-          'INSERT INTO attendance (id, student_code, teacher_code, date, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+          'INSERT INTO attendance (id, student_code, teacher_code, date, status, local_updated_at, notes) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [
             id,
             attendanceData.student_code,
             attendanceData.teacher_code,
             attendanceData.date,
             attendanceData.status,
-            attendanceData.updated_at
+            attendanceData.local_updated_at, // Corrected to local_updated_at
+            attendanceData.notes
           ]
         );
         
@@ -95,38 +92,7 @@ class Attendance {
     }
   }
   
-  static async markBulkAttendance(records, teacherCode, date, schoolId) {
-    const db = await getDbConnection();
     
-    try {
-      await db.run('BEGIN TRANSACTION');
-      
-      const results = [];
-      
-      for (const record of records) {
-        const attendanceData = {
-          student_code: record.student_code,
-          teacher_code: teacherCode,
-          date: date,
-          status: record.status,
-          school_id: schoolId
-        };
-        
-        const result = await this.markAttendance(attendanceData);
-        results.push(result);
-      }
-      
-      await db.run('COMMIT');
-      return results;
-    } catch (error) {
-      await db.run('ROLLBACK');
-      console.error('Error in bulk attendance marking:', error);
-      throw error;
-    } finally {
-      await db.close();
-    }
-  }
-  
   static async getAttendance(filters) {
     const db = await getDbConnection();
     
@@ -150,15 +116,20 @@ class Attendance {
         params.push(filters.date);
       }
       
-      if (filters.student_code) {
-        whereConditions.push('a.student_code = ?');
-        params.push(filters.student_code);
-      }
+            if (filters.student_code) {
+              whereConditions.push('a.student_code = ?');
+              params.push(filters.student_code);
+            }
       
-      if (whereConditions.length > 0) {
-        query += ' WHERE ' + whereConditions.join(' AND ');
-      }
+            // Add school_id filter
+            if (filters.school_id) {
+              whereConditions.push('a.school_id = ?');
+              params.push(filters.school_id);
+            }
       
+            if (whereConditions.length > 0) {
+              query += ' WHERE ' + whereConditions.join(' AND ');
+            }      
       const attendance = await db.all(query, params);
       return attendance;
     } catch (error) {

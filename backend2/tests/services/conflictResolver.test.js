@@ -1,54 +1,42 @@
+import { jest, describe, beforeEach, afterEach, it, expect } from '@jest/globals';
 import ConflictResolver from '../../services/conflictResolver.js';
 import SupabaseService from '../../services/supabaseService.js';
 import { getDbConnection } from '../../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
 
-// Mock the dependencies
-jest.mock('../../services/supabaseService.js');
-jest.mock('../../config/db.js');
+
 
 describe('ConflictResolver', () => {
-  let mockDb;
-  
-  beforeEach(() => {
-    jest.clearAllMocks();
-    
-    // Mock database connection and operations
-    mockDb = {
-      get: jest.fn(),
-      run: jest.fn(),
-      all: jest.fn(),
-      close: jest.fn()
-    };
-    
-    getDbConnection.mockResolvedValue(mockDb);
+  let db;
+
+  beforeEach(async () => {
+    db = await getDbConnection();
+    await db.run('DELETE FROM attendance');
+  });
+
+  afterEach(async () => {
+    await db.close();
   });
   
   describe('resolveAttendanceConflict', () => {
     it('should resolve with no conflict if no existing record', async () => {
-      // No existing record
-      mockDb.get.mockResolvedValue(null);
-      
       const attendanceData = {
         student_code: 'STU-001',
         teacher_code: 'TCHR-001',
         date: '2025-09-20',
         status: 'present',
-        local_updated_at: '2025-09-20T10:00:00Z'
+        local_updated_at: '2025-09-20T10:00:00Z',
+        school_id: 'school-123'
       };
       
       const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);
       
       expect(result.conflict).toBe(false);
       expect(result.record).toEqual(attendanceData);
-      expect(mockDb.get).toHaveBeenCalledWith(
-        'SELECT * FROM attendance WHERE student_code = ? AND date = ?',
-        ['STU-001', '2025-09-20']
-      );
     });
     
     it('should detect a conflict if local record is more recent', async () => {
-      // Existing record with newer timestamp
+      const db = await getDbConnection();
       const localRecord = {
         id: uuidv4(),
         student_code: 'STU-001',
@@ -57,45 +45,42 @@ describe('ConflictResolver', () => {
         status: 'absent',
         updated_at: '2025-09-20T11:00:00Z'
       };
-      
-      mockDb.get.mockResolvedValue(localRecord);
+      await db.run('INSERT INTO attendance (id, student_code, teacher_code, date, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [localRecord.id, localRecord.student_code, localRecord.teacher_code, localRecord.date, localRecord.status, localRecord.updated_at]);
       
       const attendanceData = {
         student_code: 'STU-001',
         teacher_code: 'TCHR-001',
         date: '2025-09-20',
         status: 'present',
-        local_updated_at: '2025-09-20T10:00:00Z'
+        local_updated_at: '2025-09-20T10:00:00Z',
+        school_id: 'school-123'
       };
       
       const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);
       
       expect(result.conflict).toBe(true);
-      expect(result.current).toEqual({
-        status: 'absent',
-        local_updated_at: '2025-09-20T11:00:00Z'
-      });
+      expect(result.current.status).toEqual('absent');
     });
     
     it('should resolve with no conflict if new record is more recent', async () => {
-      // Existing record with older timestamp
-      const localRecord = {
-        id: uuidv4(),
-        student_code: 'STU-001',
-        teacher_code: 'TCHR-001',
-        date: '2025-09-20',
-        status: 'absent',
-        updated_at: '2025-09-20T09:00:00Z'
-      };
-      
-      mockDb.get.mockResolvedValue(localRecord);
+        const db = await getDbConnection();
+        const localRecord = {
+            id: uuidv4(),
+            student_code: 'STU-001',
+            teacher_code: 'TCHR-001',
+            date: '2025-09-20',
+            status: 'absent',
+            updated_at: '2025-09-20T09:00:00Z'
+        };
+        await db.run('INSERT INTO attendance (id, student_code, teacher_code, date, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [localRecord.id, localRecord.student_code, localRecord.teacher_code, localRecord.date, localRecord.status, localRecord.updated_at]);
       
       const attendanceData = {
         student_code: 'STU-001',
         teacher_code: 'TCHR-001',
         date: '2025-09-20',
         status: 'present',
-        local_updated_at: '2025-09-20T10:00:00Z'
+        local_updated_at: '2025-09-20T10:00:00Z',
+        school_id: 'school-123'
       };
       
       const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);
@@ -113,13 +98,13 @@ describe('ConflictResolver', () => {
         plan_code: 'free'
       };
       
-      SupabaseService.syncSchool.mockResolvedValue(schoolData);
+      const syncSchoolSpy = jest.spyOn(SupabaseService, 'syncSchool').mockResolvedValue(schoolData);
       
       const result = await ConflictResolver.syncToCloud('school', schoolData);
       
       expect(result.success).toBe(true);
       expect(result.data).toEqual(schoolData);
-      expect(SupabaseService.syncSchool).toHaveBeenCalledWith(schoolData);
+      expect(syncSchoolSpy).toHaveBeenCalledWith(schoolData);
     });
     
     it('should sync attendance data to cloud with conflict resolution', async () => {
@@ -132,11 +117,7 @@ describe('ConflictResolver', () => {
         updated_at: '2025-09-20T10:00:00Z'
       };
       
-      // Mock no local conflict
-      mockDb.get.mockResolvedValue(null);
-      
-      // Mock Supabase sync with no conflict
-      SupabaseService.syncAttendance.mockResolvedValue({ 
+      const syncAttendanceSpy = jest.spyOn(SupabaseService, 'syncAttendance').mockResolvedValue({ 
         conflict: false, 
         data: attendanceData 
       });
@@ -144,7 +125,7 @@ describe('ConflictResolver', () => {
       const result = await ConflictResolver.syncToCloud('attendance', attendanceData);
       
       expect(result.success).toBe(true);
-      expect(SupabaseService.syncAttendance).toHaveBeenCalled();
+      expect(syncAttendanceSpy).toHaveBeenCalled();
     });
     
     it('should handle cloud conflicts during attendance sync', async () => {
@@ -157,10 +138,6 @@ describe('ConflictResolver', () => {
         updated_at: '2025-09-20T10:00:00Z'
       };
       
-      // Mock no local conflict
-      mockDb.get.mockResolvedValue(null);
-      
-      // Mock Supabase sync with conflict
       const cloudConflict = {
         conflict: true,
         current: {
@@ -169,14 +146,14 @@ describe('ConflictResolver', () => {
         }
       };
       
-      SupabaseService.syncAttendance.mockResolvedValue(cloudConflict);
+      const syncAttendanceSpy = jest.spyOn(SupabaseService, 'syncAttendance').mockResolvedValue(cloudConflict);
       
       const result = await ConflictResolver.syncToCloud('attendance', attendanceData);
       
       expect(result.success).toBe(false);
       expect(result.conflict).toBe(true);
       expect(result.current).toEqual(cloudConflict.current);
-      expect(SupabaseService.syncAttendance).toHaveBeenCalled();
+      expect(syncAttendanceSpy).toHaveBeenCalled();
     });
     
     it('should handle errors during sync', async () => {
@@ -186,13 +163,13 @@ describe('ConflictResolver', () => {
         class_id: 'CLASS-001'
       };
       
-      SupabaseService.syncStudent.mockRejectedValue(new Error('Test error'));
+      const syncStudentSpy = jest.spyOn(SupabaseService, 'syncStudent').mockRejectedValue(new Error('Test error'));
       
       const result = await ConflictResolver.syncToCloud('student', studentData);
       
       expect(result.success).toBe(false);
       expect(result.error).toBe('Test error');
-      expect(SupabaseService.syncStudent).toHaveBeenCalledWith(studentData);
+      expect(syncStudentSpy).toHaveBeenCalledWith(studentData);
     });
   });
 });

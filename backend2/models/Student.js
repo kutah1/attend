@@ -14,16 +14,18 @@ class Student {
     const studentCode = `STU-${String(studentCount.count + 1).padStart(3, '0')}`;
     
     try {
-      // Include PII fields (first_name, last_name) if provided
       await db.run(
-        'INSERT INTO students (id, student_code, class_id, school_id, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO students (id, student_code, class_id, school_id, first_name, last_name, is_active, enrolled_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           id, 
           studentCode, 
           studentData.class_id, 
           studentData.school_id,
           studentData.first_name || null,
-          studentData.last_name || null
+          studentData.last_name || null,
+          studentData.is_active,
+          studentData.enrolled_at,
+          new Date().toISOString() // ADDED THIS
         ]
       );
       

@@ -8,8 +8,8 @@ class Class {
     
     try {
       await db.run(
-        'INSERT INTO classes (id, name, school_id) VALUES (?, ?, ?)',
-        [id, classData.name, classData.school_id]
+        'INSERT INTO classes (id, name, school_id, grade, section, room, schedule) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, classData.name, classData.school_id, classData.grade, classData.section, classData.room, classData.schedule]
       );
       
       const createdClass = await db.get('SELECT * FROM classes WHERE id = ?', [id]);

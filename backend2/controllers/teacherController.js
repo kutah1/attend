@@ -1,10 +1,11 @@
 import Teacher from '../models/Teacher.js';
 import School from '../models/School.js';
 import AuditLog from '../models/AuditLog.js';
+import bcrypt from 'bcrypt';
 
 export const registerTeacher = async (req, res) => {
   try {
-    const { full_name, email, phone, role, school_id } = req.body;
+    const { full_name, email, phone, role, school_id, department, password } = req.body;
     
     // Validate input
     if (!full_name || !email || !school_id) {
@@ -22,18 +23,22 @@ export const registerTeacher = async (req, res) => {
     // Store PII in the local SQLite database
     // These PII fields will be excluded during Supabase sync
     
+    const passwordHash = await bcrypt.hash(password, 10); // Hash the password
     const teacher = await Teacher.create({
       role: role || 'teacher',
       school_id,
+      user_id: req.user.id, // Add this line
       full_name,
       email,
-      phone
+      phone,
+      department,
+      password_hash: passwordHash // Pass the hashed password
     });
     
     // Log the action
     await AuditLog.log({
       school_id,
-      actor: 'system',
+      actor: req.user.id, // Use the actual authenticated user ID
       action: 'REGISTER_TEACHER',
       details: JSON.stringify({ 
         teacher_code: teacher.teacher_code,
@@ -100,7 +105,7 @@ export const approveTeacher = async (req, res) => {
     // Log the action
     await AuditLog.log({
       school_id: teacher.school_id,
-      actor: 'headteacher', // In reality, this would be the actual user ID
+      actor: req.user.id, // Use the actual authenticated user ID
       action: 'APPROVE_TEACHER',
       details: JSON.stringify({ 
         teacher_id: id,

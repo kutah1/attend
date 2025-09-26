@@ -1,11 +1,19 @@
 import request from 'supertest';
 import app from '../../app.js';
+import { getDbConnection } from '../../config/db.js';
 
 describe('Teacher Endpoints', () => {
   let schoolId;
   let teacherId;
   
   beforeAll(async () => {
+    const db = await getDbConnection();
+    await db.run('DELETE FROM teachers');
+    await db.run('DELETE FROM students');
+    await db.run('DELETE FROM classes');
+    await db.run('DELETE FROM schools');
+    await db.close();
+
     // Create a test school first
     const schoolResponse = await request(app)
       .post('/schools')
@@ -29,7 +37,7 @@ describe('Teacher Endpoints', () => {
     expect(response.statusCode).toBe(201);
     expect(response.body).toHaveProperty('id');
     expect(response.body).toHaveProperty('teacher_code');
-    expect(response.body.approved).toBe(false);
+    expect(response.body.approved).toBe(0);
     
     teacherId = response.body.id;
   });
@@ -63,6 +71,6 @@ describe('Teacher Endpoints', () => {
     
     expect(response.statusCode).toBe(200);
     expect(response.body).toHaveProperty('id', teacherId);
-    expect(response.body.approved).toBe(true);
+    expect(response.body.approved).toBe(1);
   });
 });

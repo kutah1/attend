@@ -40,6 +40,12 @@ Failed to initialize database or run migrations: TypeError [ERR_INVALID_MODULE_S
 }
 [nodemon] app crashed - waiting for file changes before starting...
 
+Check if the above error has been resolved in the backend2 folder and all col
 But first go through the supabase schema .md file to understand the requirements of the cloud storage
 Then understand the local storage schema very well to understand the architecture , when done move into
-all readme files in the backend2 to understand before proposing the fixes
+all readme files in the backend2 to understand before proposing the fixes 
+Analyze backend and check for endpoints and update the postman.md to have
+all endpoints and sample data for testing then 
+check all the non piis that are supposed to sync to the supabase schema and I think that some 
+do not sync to the schema so write all that plan in the FIX_PLAN.md in detail like 
+a software engineer , a project manager and an architect for softwares

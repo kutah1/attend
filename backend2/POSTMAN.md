@@ -66,7 +66,18 @@ Follow these steps in order to test the complete API workflow:
 
 1. Create a GET request to `{{baseUrl}}/health`.
 2. Send the request to verify the API is running.
-3. Expected response: `{ "status": "ok" }`
+3. Expected response (status code: 200):
+   ```json
+   {
+     "status": "ok",
+     "cloud_sync": {
+       "available": true,
+       "last_checked": "2025-09-25T12:34:56.789Z"
+     },
+     "version": "1.0.0",
+     "timestamp": "2025-09-25T12:34:56.789Z"
+   }
+   ```
 
 ### 2. School Management
 
@@ -128,6 +139,32 @@ Follow these steps in order to test the complete API workflow:
    }
    ```
 
+#### Update a School
+
+1. Create a new request:
+   - Method: `PUT`
+   - URL: `{{baseUrl}}/schools/{{schoolId}}`
+   - Headers: `Content-Type: application/json`
+   - Body (raw JSON):
+     ```json
+     {
+       "name": "Test School Updated",
+       "plan_code": "basic"
+     }
+     ```
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "id": "school_id",
+     "name": "Test School Updated",
+     "plan_code": "free",
+     "created_at": "2025-09-24T12:34:56.789Z"
+   }
+   ```
+
 ### 3. Class Management
 
 #### Create a Class
@@ -140,7 +177,11 @@ Follow these steps in order to test the complete API workflow:
      ```json
      {
        "name": "Class 1A",
-       "school_id": "{{schoolId}}"
+       "school_id": "{{schoolId}}",
+       "grade": "1",
+       "section": "A",
+       "room": "101",
+       "schedule": "Mon, Wed, Fri 10:00-11:00"
      }
      ```
 
@@ -170,6 +211,23 @@ Follow these steps in order to test the complete API workflow:
 3. Expected response (status code: 200):
    - Array of class objects for the school.
 
+#### Get Class by ID
+
+1. Create a new request:
+   - Method: `GET`
+   - URL: `{{baseUrl}}/classes/{{classId}}`
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "id": "class_id",
+     "name": "Class 1A",
+     "school_id": "school_id"
+   }
+   ```
+
 ### 4. Teacher Management
 
 #### Register a Teacher
@@ -184,7 +242,8 @@ Follow these steps in order to test the complete API workflow:
        "full_name": "John Doe",
        "email": "john@example.com",
        "role": "teacher",
-       "school_id": "{{schoolId}}"
+       "department": "Math",
+       "password": "password123"
      }
      ```
 
@@ -196,7 +255,8 @@ Follow these steps in order to test the complete API workflow:
      "id": "teacher_id",
      "teacher_code": "TCHR-001",
      "role": "teacher",
-     "approved": false
+     "approved": false,
+     "user_id": "user_id" // Added user_id
    }
    ```
 
@@ -215,8 +275,7 @@ Follow these steps in order to test the complete API workflow:
      {
        "full_name": "Jane Smith",
        "email": "jane@example.com",
-       "role": "headteacher",
-       "school_id": "{{schoolId}}"
+       "role": "headteacher"
      }
      ```
 
@@ -228,11 +287,42 @@ Follow these steps in order to test the complete API workflow:
      "id": "headteacher_id",
      "teacher_code": "TCHR-002",
      "role": "headteacher",
-     "approved": false
+     "approved": false,
+     "user_id": "user_id" // Added user_id
    }
    ```
 
 4. Save the headteacher ID as `headteacherId`.
+
+#### Get All Teachers
+
+1. Create a new request:
+   - Method: `GET`
+   - URL: `{{baseUrl}}/teachers?school_id={{schoolId}}`
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   - Array of teacher objects for the school.
+
+#### Get Teacher by ID
+
+1. Create a new request:
+   - Method: `GET`
+   - URL: `{{baseUrl}}/teachers/{{teacherId}}`
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "id": "teacher_id",
+     "teacher_code": "TCHR-001",
+     "role": "teacher",
+     "approved": true,
+     "school_id": "school_id"
+   }
+   ```
 
 #### Approve a Teacher
 
@@ -265,7 +355,11 @@ Follow these steps in order to test the complete API workflow:
      ```json
      {
        "class_id": "{{classId}}",
-       "school_id": "{{schoolId}}"
+       "school_id": "{{schoolId}}",
+       "first_name": "John",
+       "last_name": "Doe",
+       "is_active": true,
+       "enrolled_at": "2025-09-01"
      }
      ```
 
@@ -277,7 +371,11 @@ Follow these steps in order to test the complete API workflow:
      "id": "student_id",
      "student_code": "STU-001",
      "class_id": "class_id",
-     "school_id": "school_id"
+     "school_id": "school_id",
+     "first_name": "John",
+     "last_name": "Doe",
+     "is_active": true,
+     "enrolled_at": "2025-09-01"
    }
    ```
 
@@ -296,6 +394,24 @@ Follow these steps in order to test the complete API workflow:
 3. Expected response (status code: 200):
    - Array of student objects for the class.
 
+#### Get Student by ID
+
+1. Create a new request:
+   - Method: `GET`
+   - URL: `{{baseUrl}}/students/{{studentId}}`
+
+2. Send the request.
+
+3. Expected response (status code: 200):
+   ```json
+   {
+     "id": "student_id",
+     "student_code": "STU-001",
+     "class_id": "class_id",
+     "school_id": "school_id"
+   }
+   ```
+
 ### 6. Attendance Management
 
 #### Mark Attendance for a Student
@@ -308,9 +424,9 @@ Follow these steps in order to test the complete API workflow:
      ```json
      {
        "student_code": "{{studentCode}}",
-       "teacher_code": "{{teacherCode}}",
        "date": "2025-09-24",
-       "status": "present"
+       "status": "present",
+       "notes": "Arrived on time."
      }
      ```
 
@@ -332,7 +448,7 @@ Follow these steps in order to test the complete API workflow:
 
 1. Create a new request:
    - Method: `POST`
-   - URL: `{{baseUrl}}/attendance/mark/bulk?teacher_code={{teacherCode}}&date=2025-09-24&school_id={{schoolId}}`
+   - URL: `{{baseUrl}}/attendance/mark/bulk?date=2025-09-24`
    - Headers: `Content-Type: application/json`
    - Body (raw JSON):
      ```json
@@ -347,6 +463,8 @@ Follow these steps in order to test the complete API workflow:
    - Array of attendance record objects.
 
 #### Get Attendance Records
+
+*Note: The school_id filter is implicitly applied based on the authenticated user's token.*
 
 1. Create a new request:
    - Method: `GET`
@@ -777,6 +895,7 @@ Follow these steps in order to test the complete API workflow:
      "role": "teacher",
      "teacher_code": "TCHR-001",
      "school_id": "school_id",
+     "user_id": "user_id", // Added user_id
      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
    }
    ```
@@ -785,6 +904,8 @@ Follow these steps in order to test the complete API workflow:
    - Right-click on the token value in the response.
    - Select "Set as variable" > "Development" > "authToken".
    - Add it as a Bearer token to your future requests.
+
+**Important Note on Authentication:** For demonstration purposes, the login endpoint currently accepts any password. In a production environment, robust password hashing and verification mechanisms must be implemented.
 
 #### Verify Token
 

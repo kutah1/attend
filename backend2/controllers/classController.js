@@ -4,7 +4,7 @@ import AuditLog from '../models/AuditLog.js';
 
 export const createClass = async (req, res) => {
   try {
-    const { name, school_id } = req.body;
+    const { name, school_id, grade, section, room, schedule } = req.body;
     
     // Validate input
     if (!name || !school_id) {
@@ -17,7 +17,7 @@ export const createClass = async (req, res) => {
       return res.status(404).json({ error: 'School not found' });
     }
     
-    const classRecord = await Class.create({ name, school_id });
+    const classRecord = await Class.create({ name, school_id, grade, section, room, schedule });
     
     // Log the action
     await AuditLog.log({

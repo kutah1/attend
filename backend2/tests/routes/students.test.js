@@ -1,5 +1,6 @@
 import request from 'supertest';
 import app from '../../app.js';
+import { getDbConnection } from '../../config/db.js';
 
 describe('Student Endpoints', () => {
   let schoolId;
@@ -7,23 +8,26 @@ describe('Student Endpoints', () => {
   let studentId;
   
   beforeAll(async () => {
-    // Create a test school first
+    const db = await getDbConnection();
+    await db.run('DELETE FROM students');
+    await db.run('DELETE FROM classes');
+    await db.run('DELETE FROM schools');
+    await db.close();
+
+    // Create a test school and class
     const schoolResponse = await request(app)
       .post('/schools')
       .send({
         name: 'Test School for Students'
       });
-    
     schoolId = schoolResponse.body.id;
     
-    // Create a test class
     const classResponse = await request(app)
       .post('/classes')
       .send({
-        name: 'Class 1B',
+        name: 'Test Class for Students',
         school_id: schoolId
       });
-    
     classId = classResponse.body.id;
   });
   

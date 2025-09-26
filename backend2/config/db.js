@@ -41,6 +41,10 @@ async function initDatabase() {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       school_id TEXT NOT NULL,
+      grade TEXT,
+      section TEXT,
+      room TEXT,
+      schedule TEXT,
       FOREIGN KEY (school_id) REFERENCES schools(id)
     );
 
@@ -51,6 +55,11 @@ async function initDatabase() {
       role TEXT CHECK(role IN ('teacher', 'headteacher')) NOT NULL,
       school_id TEXT NOT NULL,
       approved BOOLEAN DEFAULT FALSE,
+      full_name TEXT,
+      email TEXT,
+      phone TEXT,
+      department TEXT,
+      password_hash TEXT,
       FOREIGN KEY (school_id) REFERENCES schools(id)
     );
 
@@ -60,6 +69,10 @@ async function initDatabase() {
       student_code TEXT UNIQUE NOT NULL,
       class_id TEXT NOT NULL,
       school_id TEXT NOT NULL,
+      first_name TEXT,
+      last_name TEXT,
+      is_active BOOLEAN DEFAULT TRUE,
+      enrolled_at DATE,
       FOREIGN KEY (class_id) REFERENCES classes(id),
       FOREIGN KEY (school_id) REFERENCES schools(id)
     );

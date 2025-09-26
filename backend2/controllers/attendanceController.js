@@ -2,38 +2,46 @@ import Attendance from '../models/Attendance.js';
 import Student from '../models/Student.js';
 import Teacher from '../models/Teacher.js';
 import AuditLog from '../models/AuditLog.js';
+import UsageCounterService from '../services/usageCounterService.js';
 
 export const markAttendance = async (req, res) => {
   try {
-    const { student_code, status, date, school_id, class_id } = req.body;
-    const teacher_code = req.body.teacher_code; // In a real app, this would come from auth token
+    const { student_code, status, date, class_id } = req.body;
+    const teacher_code = req.user.teacher_code; // Get from auth token
+    const school_id = req.user.school_id;     // Get from auth token
     const local_updated_at = req.body.local_updated_at || new Date().toISOString();
-    
+
     // Validate input
-    if (!student_code || !status || !date || !teacher_code) {
-      return res.status(400).json({ 
-        error: 'Student code, status, date, and teacher code are required' 
+    if (!student_code || !status || !date || !teacher_code || !school_id) {
+      return res.status(400).json({
+        error: 'Student code, status, date, teacher code, and school ID are required'
       });
-    }
-    
+    }    
     if (!['present', 'absent', 'late'].includes(status)) {
       return res.status(400).json({ 
         error: 'Status must be one of: present, absent, late' 
       });
     }
     
-    // Verify student exists
-    const student = await Student.findByCode(student_code);
-    if (!student) {
-      return res.status(404).json({ error: 'Student not found' });
-    }
+        // Verify student exists
+        const student = await Student.findByCode(student_code);
+        if (!student) {
+          return res.status(404).json({ error: 'Student not found' });
+        }
+        // Ensure student belongs to the authenticated user's school
+        if (student.school_id !== school_id) {
+          return res.status(403).json({ error: 'Access denied. Student does not belong to your school.' });
+        }
     
-    // Verify teacher exists and is approved
-    const teacher = await Teacher.findById(teacher_code);
-    if (!teacher) {
-      return res.status(404).json({ error: 'Teacher not found' });
-    }
-    
+        // Verify teacher exists and is approved
+        const teacher = await Teacher.findById(teacher_code); // teacher_code now comes from req.user
+        if (!teacher) {
+          return res.status(404).json({ error: 'Teacher not found' });
+        }
+        // Ensure teacher belongs to the authenticated user's school
+        if (teacher.school_id !== school_id) {
+          return res.status(403).json({ error: 'Access denied. Teacher does not belong to your school.' });
+        }    
     if (!teacher.approved) {
       return res.status(403).json({ error: 'Teacher is not approved' });
     }
@@ -57,6 +65,9 @@ export const markAttendance = async (req, res) => {
       });
     }
     
+    // Increment attendance records marked counter
+    await UsageCounterService.incrementCounter(school_id, 'attendance_records_marked', 1);
+
     res.status(200).json(attendanceResult);
   } catch (error) {
     console.error('Error in markAttendance:', error);
@@ -67,25 +78,20 @@ export const markAttendance = async (req, res) => {
 export const markBulkAttendance = async (req, res) => {
   try {
     const records = req.body;
-    const teacher_code = req.query.teacher_code; // In a real app, this would come from auth token
+    const teacher_code = req.user.teacher_code; // Get from auth token
+    const school_id = req.user.school_id;     // Get from auth token
     const date = req.query.date || new Date().toISOString().split('T')[0]; // Default to today
-    const school_id = req.query.school_id; // In a real app, this would come from auth token
     const class_id = req.query.class_id;
     const local_updated_at = req.query.local_updated_at || new Date().toISOString();
-    
+
     // Validate input
     if (!Array.isArray(records) || records.length === 0) {
       return res.status(400).json({ error: 'Records must be a non-empty array' });
     }
-    
-    if (!teacher_code) {
-      return res.status(400).json({ error: 'Teacher code is required' });
-    }
-    
-    if (!school_id) {
-      return res.status(400).json({ error: 'School ID is required' });
-    }
-    
+
+    if (!teacher_code || !school_id) {
+      return res.status(400).json({ error: 'Teacher code and School ID are required from authentication token' });
+    }    
     // Verify teacher exists and is approved
     const teacher = await Teacher.findById(teacher_code);
     if (!teacher) {
@@ -96,21 +102,29 @@ export const markBulkAttendance = async (req, res) => {
       return res.status(403).json({ error: 'Teacher is not approved' });
     }
     
-    // Validate each record
-    for (const record of records) {
-      if (!record.student_code || !record.status) {
-        return res.status(400).json({ 
-          error: 'Each record must include student_code and status' 
-        });
-      }
-      
-      if (!['present', 'absent', 'late'].includes(record.status)) {
-        return res.status(400).json({ 
-          error: `Invalid status "${record.status}" for student ${record.student_code}` 
-        });
-      }
-    }
+        // Validate each record and ensure student belongs to the school
+        for (const record of records) {
+          if (!record.student_code || !record.status) {
+            return res.status(400).json({
+              error: 'Each record must include student_code and status'
+            });
+          }
     
+          if (!['present', 'absent', 'late'].includes(record.status)) {
+            return res.status(400).json({
+              error: `Invalid status "${record.status}" for student ${record.student_code}`
+            });
+          }
+    
+          // Verify student exists and belongs to the authenticated user's school
+          const student = await Student.findByCode(record.student_code);
+          if (!student) {
+            return res.status(404).json({ error: `Student with code ${record.student_code} not found.` });
+          }
+          if (student.school_id !== school_id) {
+            return res.status(403).json({ error: `Access denied. Student ${record.student_code} does not belong to your school.` });
+          }
+        }    
     // Mark attendance for all students
     const results = [];
     const conflicts = [];
@@ -139,7 +153,7 @@ export const markBulkAttendance = async (req, res) => {
     // Log the action
     await AuditLog.log({
       school_id,
-      actor: teacher_code,
+      actor: req.user.id, // Use the actual authenticated user ID
       action: 'BULK_MARK_ATTENDANCE',
       details: { 
         date,
@@ -148,17 +162,23 @@ export const markBulkAttendance = async (req, res) => {
       }
     });
     
-    // If there are conflicts, return 409 with conflict details
-    if (conflicts.length > 0) {
-      return res.status(409).json({
-        error: 'conflict',
-        success_count: results.length,
-        conflicts
-      });
-    }
+        // If there are conflicts, return 409 with conflict details
+        if (conflicts.length > 0) {
+          // Increment attendance records marked counter for successful records
+          if (results.length > 0) {
+            await UsageCounterService.incrementCounter(school_id, 'attendance_records_marked', results.length);
+          }
+          return res.status(409).json({
+            error: 'conflict',
+            success_count: results.length,
+            conflicts
+          });
+        }
     
-    res.status(200).json(results);
-  } catch (error) {
+        // Increment attendance records marked counter for all successful records
+        await UsageCounterService.incrementCounter(school_id, 'attendance_records_marked', results.length);
+    
+        res.status(200).json(results);  } catch (error) {
     console.error('Error in markBulkAttendance:', error);
     res.status(500).json({ error: 'Failed to mark bulk attendance' });
   }
@@ -167,17 +187,17 @@ export const markBulkAttendance = async (req, res) => {
 export const getAttendance = async (req, res) => {
   try {
     const { class_id, date, student_code } = req.query;
-    
+    const school_id = req.user.school_id; // Get school_id from auth token
+
     // At least one filter is required
     if (!class_id && !date && !student_code) {
-      return res.status(400).json({ 
-        error: 'At least one filter (class_id, date, or student_code) is required' 
+      return res.status(400).json({
+        error: 'At least one filter (class_id, date, or student_code) is required'
       });
     }
-    
-    const filters = { class_id, date, student_code };
-    const attendanceRecords = await Attendance.getAttendance(filters);
-    
+
+    const filters = { class_id, date, student_code, school_id }; // Add school_id to filters
+    const attendanceRecords = await Attendance.getAttendance(filters);    
     res.status(200).json(attendanceRecords);
   } catch (error) {
     console.error('Error in getAttendance:', error);

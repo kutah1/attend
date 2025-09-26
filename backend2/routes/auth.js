@@ -40,12 +40,11 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
     
-    // For demo purposes, accept any password
     // In production, use password hash comparison:
-    // const isPasswordValid = await bcrypt.compare(password, teacher.password_hash);
-    // if (!isPasswordValid) {
-    //   return res.status(401).json({ message: 'Invalid credentials' });
-    // }
+    const isPasswordValid = await bcrypt.compare(password, teacher.password_hash);
+    if (!isPasswordValid) {
+      return res.status(401).json({ message: 'Invalid credentials' });
+    }
     
     console.log('Login successful for user:', teacher.full_name);
     
@@ -124,12 +123,11 @@ router.post('/change-password', requireAuth, async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
     
-    // For demo purposes, skip password verification
     // In production, verify current password:
-    // const isPasswordValid = await bcrypt.compare(currentPassword, teacher.password_hash);
-    // if (!isPasswordValid) {
-    //   return res.status(401).json({ message: 'Current password is incorrect' });
-    // }
+    const isPasswordValid = await bcrypt.compare(currentPassword, teacher.password_hash);
+    if (!isPasswordValid) {
+      return res.status(401).json({ message: 'Current password is incorrect' });
+    }
     
     // Hash new password
     const salt = await bcrypt.genSalt(10);

@@ -159,6 +159,10 @@ class SupabaseService {
         id: classData.id,
         school_id: classData.school_id,
         name: classData.name,
+        grade: classData.grade,
+        section: classData.section,
+        room: classData.room,
+        schedule: classData.schedule,
         created_at: new Date().toISOString()
       };
       
@@ -185,6 +189,8 @@ class SupabaseService {
         school_id: teacher.school_id,
         role: teacher.role,
         approved: teacher.approved,
+        department: teacher.department,
+        user_id: teacher.user_id, // Added for RLS
         created_at: new Date().toISOString()
       };
       
@@ -210,7 +216,8 @@ class SupabaseService {
         student_code: student.student_code,
         class_id: student.class_id,
         school_id: student.school_id,
-        is_active: true,
+        is_active: student.is_active,
+        enrolled_at: student.enrolled_at,
         created_at: new Date().toISOString()
       };
       
@@ -230,7 +237,6 @@ class SupabaseService {
   
   static async syncAttendance(attendance) {
     try {
-      // Format data for Supabase
       const attendanceData = {
         id: attendance.id,
         school_id: attendance.school_id,
@@ -239,7 +245,8 @@ class SupabaseService {
         teacher_code: attendance.teacher_code,
         date: attendance.date,
         status: attendance.status,
-        local_updated_at: attendance.updated_at,
+        notes: attendance.notes,
+        local_updated_at: attendance.local_updated_at,
         server_updated_at: new Date().toISOString()
       };
       
@@ -393,6 +400,7 @@ class SupabaseService {
         csv_exports: usageCounter.csv_exports || 0,
         classes_created: usageCounter.classes_created || 0,
         teachers_created: usageCounter.teachers_created || 0,
+        attendance_records_marked: usageCounter.attendance_records_marked || 0,
         created_at: usageCounter.created_at || new Date().toISOString()
       };
       

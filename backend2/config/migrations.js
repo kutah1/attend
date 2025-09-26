@@ -1,3 +1,4 @@
+
 /**
  * Database migrations setup
  * 
@@ -6,7 +7,7 @@
 
 import path from 'path';
 import fs from 'fs/promises';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { getDbConnection } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -36,53 +37,77 @@ export async function runMigrations() {
     
     // Get list of migration files
     const migrationFiles = await fs.readdir(MIGRATIONS_DIR);
-    const sqlMigrations = migrationFiles.filter(file => file.endsWith('.sql'));
     
+    // Separate SQL and JS migrations
+    const sqlMigrations = migrationFiles.filter(file => file.endsWith('.sql'));
+    const jsMigrations = migrationFiles.filter(file => file.endsWith('.js') && file !== 'runPIIMigration.js');
+
     // Sort migrations by name (timestamp)
     sqlMigrations.sort();
-    
-    // Apply pending migrations
+    jsMigrations.sort();
+
+    // Apply pending SQL migrations
     for (const migrationFile of sqlMigrations) {
       const migrationName = migrationFile.replace('.sql', '');
       
-      // Skip already applied migrations
       if (appliedMigrationNames.has(migrationName)) {
         console.log(`Migration ${migrationName} already applied, skipping`);
         continue;
       }
       
-      console.log(`Applying migration: ${migrationName}`);
+      console.log(`Applying SQL migration: ${migrationName}`);
       
-      // Read migration SQL
       const migrationPath = path.join(MIGRATIONS_DIR, migrationFile);
       const migrationSQL = await fs.readFile(migrationPath, 'utf-8');
       
-      // Begin transaction
       await db.run('BEGIN TRANSACTION');
       
       try {
-        // Execute migration statements
-        const statements = migrationSQL
-          .split(';')
-          .filter(stmt => stmt.trim())
-          .map(stmt => stmt.trim());
-          
+        const statements = migrationSQL.split(';').filter(stmt => stmt.trim());
         for (const statement of statements) {
           if (statement) {
             await db.run(statement);
           }
         }
         
-        // Record migration as applied
         await db.run('INSERT INTO migrations (name) VALUES (?)', [migrationName]);
-        
-        // Commit transaction
         await db.run('COMMIT');
-        console.log(`Migration ${migrationName} applied successfully`);
+        console.log(`SQL migration ${migrationName} applied successfully`);
       } catch (error) {
-        // Rollback transaction on error
         await db.run('ROLLBACK');
-        console.error(`Failed to apply migration ${migrationName}:`, error);
+        console.error(`Failed to apply SQL migration ${migrationName}:`, error);
+        throw error;
+      }
+    }
+
+    // Apply pending JS migrations
+    for (const migrationFile of jsMigrations) {
+      const migrationName = migrationFile.replace('.js', '');
+
+      if (appliedMigrationNames.has(migrationName)) {
+        console.log(`Migration ${migrationName} already applied, skipping`);
+        continue;
+      }
+
+      console.log(`Applying JS migration: ${migrationName}`);
+
+      await db.run('BEGIN TRANSACTION');
+
+      try {
+        const migrationPath = path.join(MIGRATIONS_DIR, migrationFile);
+        const migrationModule = await import(pathToFileURL(migrationPath).href);
+
+        if (typeof migrationModule.up !== 'function') {
+          throw new Error(`Migration ${migrationName} does not have an 'up' function.`);
+        }
+
+        await migrationModule.up(db);
+        await db.run('INSERT INTO migrations (name) VALUES (?)', [migrationName]);
+        await db.run('COMMIT');
+        console.log(`JS migration ${migrationName} applied successfully`);
+      } catch (error) {
+        await db.run('ROLLBACK');
+        console.error(`Failed to apply JS migration ${migrationName}:`, error);
         throw error;
       }
     }

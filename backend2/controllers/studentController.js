@@ -5,7 +5,7 @@ import AuditLog from '../models/AuditLog.js';
 
 export const createStudent = async (req, res) => {
   try {
-    const { class_id, school_id, first_name, last_name } = req.body;
+    const { class_id, school_id, first_name, last_name, is_active, enrolled_at } = req.body;
     
     // Validate input
     if (!class_id || !school_id) {
@@ -31,7 +31,9 @@ export const createStudent = async (req, res) => {
       class_id,
       school_id,
       first_name,
-      last_name
+      last_name,
+      is_active,
+      enrolled_at
     });
     
     // Log the action

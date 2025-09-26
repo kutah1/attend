@@ -1,17 +1,10 @@
+import { jest, describe, beforeEach, it, expect } from '@jest/globals';
 import request from 'supertest';
-import app from '../app.js';
-import ConflictResolver from '../services/conflictResolver.js';
-import SupabaseService from '../services/supabaseService.js';
+import app from '../../app.js';
+import ConflictResolver from '../../services/conflictResolver.js';
+import SupabaseService from '../../services/supabaseService.js';
 
-// Mock the SupabaseService and ConflictResolver
-jest.mock('../services/supabaseService.js', () => ({
-  syncPendingChanges: jest.fn(),
-  syncFromSupabase: jest.fn()
-}));
 
-jest.mock('../services/conflictResolver.js', () => ({
-  syncFromCloud: jest.fn()
-}));
 
 describe('Sync Routes', () => {
   beforeEach(() => {
@@ -20,32 +13,32 @@ describe('Sync Routes', () => {
   
   describe('POST /sync/push', () => {
     it('should sync pending changes to the cloud', async () => {
-      SupabaseService.syncPendingChanges.mockResolvedValue({ success: true, count: 5 });
+      const syncPendingChangesSpy = jest.spyOn(SupabaseService, 'syncPendingChanges').mockResolvedValue({ success: true, synced: 5 });
       
       const response = await request(app)
         .post('/sync/push')
         .expect(200);
       
       expect(response.body).toHaveProperty('success', true);
-      expect(response.body).toHaveProperty('sync_count', 5);
-      expect(SupabaseService.syncPendingChanges).toHaveBeenCalled();
+      expect(response.body).toHaveProperty('synced', 5);
+      expect(syncPendingChangesSpy).toHaveBeenCalled();
     });
     
     it('should handle errors during push sync', async () => {
-      SupabaseService.syncPendingChanges.mockRejectedValue(new Error('Test error'));
+      const syncPendingChangesSpy = jest.spyOn(SupabaseService, 'syncPendingChanges').mockRejectedValue(new Error('Test error'));
       
       const response = await request(app)
         .post('/sync/push')
         .expect(500);
       
       expect(response.body).toHaveProperty('error', 'Failed to sync to cloud');
-      expect(SupabaseService.syncPendingChanges).toHaveBeenCalled();
+      expect(syncPendingChangesSpy).toHaveBeenCalled();
     });
   });
   
   describe('POST /sync/pull', () => {
     it('should sync data from the cloud without conflicts', async () => {
-      ConflictResolver.syncFromCloud.mockResolvedValue({ 
+      const syncFromCloudSpy = jest.spyOn(ConflictResolver, 'syncFromCloud').mockResolvedValue({ 
         success: true, 
         conflicts: [] 
       });
@@ -56,11 +49,11 @@ describe('Sync Routes', () => {
       
       expect(response.body).toHaveProperty('success', true);
       expect(response.body).toHaveProperty('message', 'Sync from cloud completed successfully');
-      expect(ConflictResolver.syncFromCloud).toHaveBeenCalled();
+      expect(syncFromCloudSpy).toHaveBeenCalled();
     });
     
     it('should handle conflicts during pull sync', async () => {
-      ConflictResolver.syncFromCloud.mockResolvedValue({ 
+      const syncFromCloudSpy = jest.spyOn(ConflictResolver, 'syncFromCloud').mockResolvedValue({ 
         success: true, 
         conflicts: [
           { 
@@ -77,18 +70,18 @@ describe('Sync Routes', () => {
       expect(response.body).toHaveProperty('success', true);
       expect(response.body).toHaveProperty('message', 'Sync from cloud completed with conflicts');
       expect(response.body).toHaveProperty('conflicts', 1);
-      expect(ConflictResolver.syncFromCloud).toHaveBeenCalled();
+      expect(syncFromCloudSpy).toHaveBeenCalled();
     });
     
     it('should handle errors during pull sync', async () => {
-      ConflictResolver.syncFromCloud.mockRejectedValue(new Error('Test error'));
+      const syncFromCloudSpy = jest.spyOn(ConflictResolver, 'syncFromCloud').mockRejectedValue(new Error('Test error'));
       
       const response = await request(app)
         .post('/sync/pull')
         .expect(500);
       
       expect(response.body).toHaveProperty('error', 'Failed to sync from cloud');
-      expect(ConflictResolver.syncFromCloud).toHaveBeenCalled();
+      expect(syncFromCloudSpy).toHaveBeenCalled();
     });
   });
 });

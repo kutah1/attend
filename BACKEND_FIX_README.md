@@ -60,6 +60,17 @@ The proposed solution is a multi-phase approach to first resolve the critical er
 *   **Robust Migrations:** Consider replacing the custom migration script with a well-established migration library (e.g., `node-pg-migrate`, `db-migrate`) to handle database schema changes more reliably.
 *   **Automated Testing:** Implement a comprehensive suite of automated tests to catch regressions and ensure the stability of the application.
 
+## 4. Architectural Improvements
+
+**Goal:** Improve the long-term stability and maintainability of the backend.
+
+**Recommendations:**
+
+*   **Robust Migrations:** The current custom migration script is fragile and prone to errors. It is highly recommended to replace it with a well-established migration library such as `node-pg-migrate` or `db-migrate`. These libraries provide a more robust and reliable way to manage database schema changes, with features like automatic rollbacks and better error handling.
+
+*   **Automated Testing:** The backend currently lacks a comprehensive suite of automated tests. Implementing a testing framework like Jest or Mocha, along with a library like Supertest for API testing, would significantly improve the stability of the application. Automated tests would help to catch regressions early, before they reach production, and would give developers more confidence when making changes to the codebase.
+
 ## 3. Execution Plan
 
 The immediate priority is to execute **Phase 1** of the plan to resolve the critical migration error. Once the application is running, we will proceed with the subsequent phases.
+

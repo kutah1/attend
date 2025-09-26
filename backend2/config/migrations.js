@@ -1,4 +1,3 @@
-
 /**
  * Database migrations setup
  * 
@@ -95,7 +94,7 @@ export async function runMigrations() {
 
       try {
         const migrationPath = path.join(MIGRATIONS_DIR, migrationFile);
-        const migrationModule = await import(pathToFileURL(migrationPath).href);
+        const migrationModule = await import(pathToFileURL(migrationPath).toString());
 
         if (typeof migrationModule.up !== 'function') {
           throw new Error(`Migration ${migrationName} does not have an 'up' function.`);

@@ -1,11 +1,13 @@
 import request from 'supertest';
 import app from '../../app.js';
 import { getDbConnection } from '../../config/db.js';
+import { createUser } from '../test-utils.js';
 
 describe('Teacher Endpoints', () => {
   let schoolId;
   let teacherId;
-  
+  let token;
+
   beforeAll(async () => {
     const db = await getDbConnection();
     await db.run('DELETE FROM teachers');
@@ -22,16 +24,36 @@ describe('Teacher Endpoints', () => {
       });
     
     schoolId = schoolResponse.body.id;
+
+    // Create a headteacher and login to get a token
+    const headteacher = await createUser({
+      full_name: 'Head Teacher',
+      email: 'headteacher@example.com',
+      role: 'headteacher',
+      school_id: schoolId,
+      teacher_code: 'TCHR-001',
+      password: 'password123'
+    });
+
+    const loginResponse = await request(app)
+      .post('/auth/login')
+      .send({
+        username: headteacher.teacher_code,
+        password: 'password123'
+      });
+    token = loginResponse.body.token;
   });
   
   it('should register a new teacher', async () => {
     const response = await request(app)
       .post('/teachers')
+      .set('Authorization', `Bearer ${token}`)
       .send({
         full_name: 'John Doe',
         email: 'john@example.com',
         role: 'teacher',
-        school_id: schoolId
+        school_id: schoolId,
+        password: 'password123'
       });
     
     expect(response.statusCode).toBe(201);
@@ -67,7 +89,9 @@ describe('Teacher Endpoints', () => {
   });
   
   it('should approve a teacher', async () => {
-    const response = await request(app).post(`/teachers/${teacherId}/approve`);
+    const response = await request(app)
+      .post(`/teachers/${teacherId}/approve`)
+      .set('Authorization', `Bearer ${token}`);
     
     expect(response.statusCode).toBe(200);
     expect(response.body).toHaveProperty('id', teacherId);

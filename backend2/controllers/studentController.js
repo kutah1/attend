@@ -85,3 +85,66 @@ export const getStudentById = async (req, res) => {
     res.status(500).json({ error: 'Failed to retrieve student' });
   }
 };
+
+export const updateStudent = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { class_id, first_name, last_name, is_active, enrolled_at } = req.body;
+    
+    // Validate input
+    if (!class_id) {
+      return res.status(400).json({ error: 'Class ID is required' });
+    }
+    
+    // Check if student exists
+    const existingStudent = await Student.findById(id);
+    if (!existingStudent) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    
+    const updatedStudent = await Student.update(id, { class_id, first_name, last_name, is_active, enrolled_at });
+    
+    // Log the action
+    await AuditLog.log({
+      school_id: existingStudent.school_id,
+      actor: 'system',
+      action: 'UPDATE_STUDENT',
+      details: JSON.stringify({ 
+        before: { first_name: existingStudent.first_name, last_name: existingStudent.last_name },
+        after: { first_name, last_name }
+      })
+    });
+    
+    res.status(200).json(updatedStudent);
+  } catch (error) {
+    console.error('Error in updateStudent:', error);
+    res.status(500).json({ error: 'Failed to update student' });
+  }
+};
+
+export const deleteStudent = async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // Check if student exists
+    const existingStudent = await Student.findById(id);
+    if (!existingStudent) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    
+    await Student.delete(id);
+    
+    // Log the action
+    await AuditLog.log({
+      school_id: existingStudent.school_id,
+      actor: 'system',
+      action: 'DELETE_STUDENT',
+      details: JSON.stringify({ student_code: existingStudent.student_code })
+    });
+    
+    res.status(204).send();
+  } catch (error) {
+    console.error('Error in deleteStudent:', error);
+    res.status(500).json({ error: 'Failed to delete student' });
+  }
+};

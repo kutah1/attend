@@ -93,3 +93,30 @@ export const updateSchool = async (req, res) => {
     res.status(500).json({ error: 'Failed to update school' });
   }
 };
+
+export const deleteSchool = async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // Check if school exists
+    const existingSchool = await School.findById(id);
+    if (!existingSchool) {
+      return res.status(404).json({ error: 'School not found' });
+    }
+    
+    await School.delete(id);
+    
+    // Log the action
+    await AuditLog.log({
+      school_id: id,
+      actor: 'system',
+      action: 'DELETE_SCHOOL',
+      details: JSON.stringify({ name: existingSchool.name })
+    });
+    
+    res.status(204).send();
+  } catch (error) {
+    console.error('Error in deleteSchool:', error);
+    res.status(500).json({ error: 'Failed to delete school' });
+  }
+};

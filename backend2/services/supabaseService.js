@@ -438,6 +438,52 @@ class SupabaseService {
       throw error;
     }
   }
+
+  static async syncGamificationLeaderboard(leaderboard) {
+    try {
+      const leaderboardData = {
+        id: leaderboard.id || uuidv4(),
+        school_id: leaderboard.school_id,
+        leaderboard: leaderboard.leaderboard,
+        created_at: leaderboard.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+
+      const { data, error } = await supabase
+        .from('gamification_leaderboards')
+        .upsert(leaderboardData, { onConflict: 'id' });
+
+      if (error) throw error;
+
+      return data;
+    } catch (error) {
+      console.error('Error syncing gamification leaderboard to Supabase:', error);
+      throw error;
+    }
+  }
+
+  static async syncGamificationChart(chart) {
+    try {
+      const chartData = {
+        id: chart.id || uuidv4(),
+        class_id: chart.class_id,
+        chart_data: chart.chart_data,
+        created_at: chart.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+
+      const { data, error } = await supabase
+        .from('gamification_charts')
+        .upsert(chartData, { onConflict: 'id' });
+
+      if (error) throw error;
+
+      return data;
+    } catch (error) {
+      console.error('Error syncing gamification chart to Supabase:', error);
+      throw error;
+    }
+  }
   
   // Fetch data from Supabase and sync locally
   static async syncFromSupabase() {
@@ -582,6 +628,52 @@ class SupabaseService {
               cloud: record
             });
           }
+        }
+      }
+
+      // Sync gamification leaderboards
+      const { data: leaderboards, error: leaderboardsError } = await supabase
+        .from('gamification_leaderboards')
+        .select('*');
+
+      if (leaderboardsError) throw leaderboardsError;
+
+      for (const leaderboard of leaderboards) {
+        const localLeaderboard = await db.get('SELECT * FROM gamification_leaderboards WHERE id = ?', [leaderboard.id]);
+
+        if (!localLeaderboard) {
+          await db.run(
+            'INSERT INTO gamification_leaderboards (id, school_id, leaderboard, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+            [leaderboard.id, leaderboard.school_id, leaderboard.leaderboard, leaderboard.created_at, leaderboard.updated_at]
+          );
+        } else if (new Date(localLeaderboard.updated_at) < new Date(leaderboard.updated_at)) {
+          await db.run(
+            'UPDATE gamification_leaderboards SET leaderboard = ?, updated_at = ? WHERE id = ?',
+            [leaderboard.leaderboard, leaderboard.updated_at, leaderboard.id]
+          );
+        }
+      }
+
+      // Sync gamification charts
+      const { data: charts, error: chartsError } = await supabase
+        .from('gamification_charts')
+        .select('*');
+
+      if (chartsError) throw chartsError;
+
+      for (const chart of charts) {
+        const localChart = await db.get('SELECT * FROM gamification_charts WHERE id = ?', [chart.id]);
+
+        if (!localChart) {
+          await db.run(
+            'INSERT INTO gamification_charts (id, class_id, chart_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+            [chart.id, chart.class_id, chart.chart_data, chart.created_at, chart.updated_at]
+          );
+        } else if (new Date(localChart.updated_at) < new Date(chart.updated_at)) {
+          await db.run(
+            'UPDATE gamification_charts SET chart_data = ?, updated_at = ? WHERE id = ?',
+            [chart.chart_data, chart.updated_at, chart.id]
+          );
         }
       }
       
@@ -845,6 +937,48 @@ class SupabaseService {
           errors.push({
             entity: 'usageCounter',
             id: counter.id,
+            error: err.message
+          });
+        }
+      }
+
+      // 9. Sync Gamification Leaderboards
+      console.log('Syncing gamification leaderboards...');
+      const leaderboards = await db.all('SELECT * FROM gamification_leaderboards');
+      totalCount += leaderboards.length;
+
+      for (const leaderboard of leaderboards) {
+        try {
+          await this.syncGamificationLeaderboard(leaderboard);
+          successCount++;
+          syncedEntities.gamification_leaderboards++;
+        } catch (err) {
+          console.error(`Failed to sync gamification leaderboard ${leaderboard.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'gamification_leaderboard',
+            id: leaderboard.id,
+            error: err.message
+          });
+        }
+      }
+
+      // 10. Sync Gamification Charts
+      console.log('Syncing gamification charts...');
+      const charts = await db.all('SELECT * FROM gamification_charts');
+      totalCount += charts.length;
+
+      for (const chart of charts) {
+        try {
+          await this.syncGamificationChart(chart);
+          successCount++;
+          syncedEntities.gamification_charts++;
+        } catch (err) {
+          console.error(`Failed to sync gamification chart ${chart.id}:`, err.message);
+          errorCount++;
+          errors.push({
+            entity: 'gamification_chart',
+            id: chart.id,
             error: err.message
           });
         }

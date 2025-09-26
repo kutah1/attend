@@ -106,6 +106,12 @@ class ConflictResolver {
         case 'audit_log':
           syncResult = await SupabaseService.syncAuditLog(entityData);
           break;
+        case 'gamification_leaderboard':
+          syncResult = await SupabaseService.syncGamificationLeaderboard(entityData);
+          break;
+        case 'gamification_chart':
+          syncResult = await SupabaseService.syncGamificationChart(entityData);
+          break;
         default:
           throw new Error(`Unknown entity type: ${entityType}`);
       }

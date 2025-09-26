@@ -54,6 +54,37 @@ class Class {
       await db.close();
     }
   }
+  static async update(id, classData) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run(
+        'UPDATE classes SET name = ?, grade = ?, section = ?, room = ?, schedule = ? WHERE id = ?',
+        [classData.name, classData.grade, classData.section, classData.room, classData.schedule, id]
+      );
+      
+      const updatedClass = await db.get('SELECT * FROM classes WHERE id = ?', [id]);
+      return updatedClass;
+    } catch (error) {
+      console.error('Error updating class:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async delete(id) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run('DELETE FROM classes WHERE id = ?', [id]);
+    } catch (error) {
+      console.error('Error deleting class:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
 }
 
 export default Class;

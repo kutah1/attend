@@ -15,4 +15,7 @@ router.get('/:id', schoolController.getSchoolById);
 // Update a school
 router.put('/:id', schoolController.updateSchool);
 
+// Delete a school
+router.delete('/:id', schoolController.deleteSchool);
+
 export default router;

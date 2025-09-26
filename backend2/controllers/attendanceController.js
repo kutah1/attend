@@ -204,3 +204,62 @@ export const getAttendance = async (req, res) => {
     res.status(500).json({ error: 'Failed to retrieve attendance records' });
   }
 };
+
+export const updateAttendance = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, date, notes } = req.body;
+    const teacher_code = req.user.teacher_code;
+    
+    // Check if attendance record exists
+    const existingAttendance = await Attendance.findById(id);
+    if (!existingAttendance) {
+      return res.status(404).json({ error: 'Attendance record not found' });
+    }
+    
+    const updatedAttendance = await Attendance.update(id, { status, date, notes, teacher_code });
+    
+    // Log the action
+    await AuditLog.log({
+      school_id: req.user.school_id,
+      actor: req.user.id,
+      action: 'UPDATE_ATTENDANCE',
+      details: JSON.stringify({ 
+        before: { status: existingAttendance.status },
+        after: { status }
+      })
+    });
+    
+    res.status(200).json(updatedAttendance);
+  } catch (error) {
+    console.error('Error in updateAttendance:', error);
+    res.status(500).json({ error: 'Failed to update attendance' });
+  }
+};
+
+export const deleteAttendance = async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // Check if attendance record exists
+    const existingAttendance = await Attendance.findById(id);
+    if (!existingAttendance) {
+      return res.status(404).json({ error: 'Attendance record not found' });
+    }
+    
+    await Attendance.delete(id);
+    
+    // Log the action
+    await AuditLog.log({
+      school_id: req.user.school_id,
+      actor: req.user.id,
+      action: 'DELETE_ATTENDANCE',
+      details: JSON.stringify({ student_code: existingAttendance.student_code, date: existingAttendance.date })
+    });
+    
+    res.status(204).send();
+  } catch (error) {
+    console.error('Error in deleteAttendance:', error);
+    res.status(500).json({ error: 'Failed to delete attendance' });
+  }
+};

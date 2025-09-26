@@ -12,4 +12,10 @@ router.get('/', classController.getClasses);
 // Get a specific class by ID
 router.get('/:id', classController.getClassById);
 
+// Update a class
+router.put('/:id', classController.updateClass);
+
+// Delete a class
+router.delete('/:id', classController.deleteClass);
+
 export default router;

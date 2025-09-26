@@ -68,6 +68,18 @@ class School {
       await db.close();
     }
   }
+  static async delete(id) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run('DELETE FROM schools WHERE id = ?', [id]);
+    } catch (error) {
+      console.error('Error deleting school:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
 }
 
 export default School;

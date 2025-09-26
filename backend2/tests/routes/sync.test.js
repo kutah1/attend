@@ -4,8 +4,6 @@ import app from '../../app.js';
 import ConflictResolver from '../../services/conflictResolver.js';
 import SupabaseService from '../../services/supabaseService.js';
 
-
-
 describe('Sync Routes', () => {
   beforeEach(() => {
     jest.clearAllMocks();

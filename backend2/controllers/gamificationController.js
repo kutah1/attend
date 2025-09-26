@@ -1,22 +1,21 @@
 import GamificationService from '../services/GamificationService.js';
 import PlanService from '../services/PlanService.js';
 import { getDbConnection } from '../config/db.js';
+import { NotFoundError, ValidationError, ForbiddenError, InternalServerError } from '../errors/customErrors.js';
 
 export const getTeacherLeaderboard = async (req, res) => {
   try {
     const { school_id } = req.query;
     
     if (!school_id) {
-      return res.status(400).json({ error: 'School ID is required' });
+      throw new ValidationError('School ID is required');
     }
     
     // Check if school has access to gamification features
     const access = await PlanService.validateAccess(school_id, 'analytics');
     
     if (!access.hasAccess) {
-      return res.status(403).json({ 
-        error: `Analytics feature requires ${access.requiredPlan} plan. Current plan: ${access.planCode}` 
-      });
+      throw new ForbiddenError(`Analytics feature requires ${access.requiredPlan} plan. Current plan: ${access.planCode}`);
     }
     
     const leaderboard = await GamificationService.getTeacherLeaderboard(school_id);
@@ -24,7 +23,10 @@ export const getTeacherLeaderboard = async (req, res) => {
     res.status(200).json(leaderboard);
   } catch (error) {
     console.error('Error in getTeacherLeaderboard:', error);
-    res.status(500).json({ error: error.message });
+    if (error instanceof NotFoundError || error instanceof ValidationError || error instanceof ForbiddenError || error instanceof InternalServerError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    res.status(500).json({ error: 'An unexpected error occurred' });
   }
 };
 
@@ -34,24 +36,21 @@ export const getClassCharts = async (req, res) => {
     const { period } = req.query;
     
     if (!id) {
-      return res.status(400).json({ error: 'Class ID is required' });
+      throw new ValidationError('Class ID is required');
     }
     
     // Check if school has access to analytics features
     const db = await getDbConnection();
     const classInfo = await db.get('SELECT school_id FROM classes WHERE id = ?', [id]);
-    await db.close();
     
     if (!classInfo) {
-      return res.status(404).json({ error: 'Class not found' });
+      throw new NotFoundError('Class not found');
     }
     
-    const access = await PlanService.validateAccess(classInfo.school_id, 'analytics');
+    const access = await PlanService.validateAccess(classInfo.school_id, 'gamification');
     
     if (!access.hasAccess) {
-      return res.status(403).json({ 
-        error: `Analytics feature requires ${access.requiredPlan} plan. Current plan: ${access.planCode}` 
-      });
+      throw new ForbiddenError(`Analytics feature requires ${access.requiredPlan} plan. Current plan: ${access.planCode}`);
     }
     
     const charts = await GamificationService.getClassCharts(id, period);
@@ -59,6 +58,9 @@ export const getClassCharts = async (req, res) => {
     res.status(200).json(charts);
   } catch (error) {
     console.error('Error in getClassCharts:', error);
-    res.status(error.message === 'Class not found' ? 404 : 500).json({ error: error.message });
+    if (error instanceof NotFoundError || error instanceof ValidationError || error instanceof ForbiddenError || error instanceof InternalServerError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    res.status(500).json({ error: 'An unexpected error occurred' });
   }
 };

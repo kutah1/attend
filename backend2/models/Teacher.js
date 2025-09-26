@@ -15,7 +15,7 @@ class Teacher {
     
     try {
       await db.run(
-        'INSERT INTO teachers (id, teacher_code, role, school_id, approved, full_name, email, phone, department, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO teachers (id, teacher_code, role, school_id, approved, full_name, email, phone, department, user_id, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           id, 
           teacherCode, 
@@ -27,6 +27,7 @@ class Teacher {
           teacherData.phone || null,
           teacherData.department || null,
           teacherData.user_id, // ADDED THIS
+          teacherData.password_hash, // ADDED THIS
           new Date().toISOString() // ADDED THIS
         ]
       );
@@ -83,6 +84,37 @@ class Teacher {
       return teacher;
     } catch (error) {
       console.error('Error approving teacher:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+  static async update(id, teacherData) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run(
+        'UPDATE teachers SET full_name = ?, email = ?, phone = ?, department = ? WHERE id = ?',
+        [teacherData.full_name, teacherData.email, teacherData.phone, teacherData.department, id]
+      );
+      
+      const updatedTeacher = await db.get('SELECT * FROM teachers WHERE id = ?', [id]);
+      return updatedTeacher;
+    } catch (error) {
+      console.error('Error updating teacher:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async delete(id) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run('DELETE FROM teachers WHERE id = ?', [id]);
+    } catch (error) {
+      console.error('Error deleting teacher:', error);
       throw error;
     } finally {
       await db.close();

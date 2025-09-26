@@ -99,6 +99,37 @@ class Student {
       await db.close();
     }
   }
+  static async update(id, studentData) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run(
+        'UPDATE students SET class_id = ?, first_name = ?, last_name = ?, is_active = ?, enrolled_at = ? WHERE id = ?',
+        [studentData.class_id, studentData.first_name, studentData.last_name, studentData.is_active, studentData.enrolled_at, id]
+      );
+      
+      const updatedStudent = await db.get('SELECT * FROM students WHERE id = ?', [id]);
+      return updatedStudent;
+    } catch (error) {
+      console.error('Error updating student:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async delete(id) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run('DELETE FROM students WHERE id = ?', [id]);
+    } catch (error) {
+      console.error('Error deleting student:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
 }
 
 export default Student;

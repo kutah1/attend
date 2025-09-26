@@ -139,6 +139,37 @@ class Attendance {
       await db.close();
     }
   }
+  static async update(id, attendanceData) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run(
+        'UPDATE attendance SET status = ?, teacher_code = ?, date = ?, notes = ? WHERE id = ?',
+        [attendanceData.status, attendanceData.teacher_code, attendanceData.date, attendanceData.notes, id]
+      );
+      
+      const updatedAttendance = await db.get('SELECT * FROM attendance WHERE id = ?', [id]);
+      return updatedAttendance;
+    } catch (error) {
+      console.error('Error updating attendance:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async delete(id) {
+    const db = await getDbConnection();
+    
+    try {
+      await db.run('DELETE FROM attendance WHERE id = ?', [id]);
+    } catch (error) {
+      console.error('Error deleting attendance:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
 }
 
 export default Attendance;

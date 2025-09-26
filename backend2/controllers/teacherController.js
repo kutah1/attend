@@ -2,6 +2,7 @@ import Teacher from '../models/Teacher.js';
 import School from '../models/School.js';
 import AuditLog from '../models/AuditLog.js';
 import bcrypt from 'bcrypt';
+import { v4 as uuidv4 } from 'uuid';
 
 export const registerTeacher = async (req, res) => {
   try {
@@ -117,5 +118,63 @@ export const approveTeacher = async (req, res) => {
   } catch (error) {
     console.error('Error in approveTeacher:', error);
     res.status(500).json({ error: 'Failed to approve teacher' });
+  }
+};
+
+export const updateTeacher = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { full_name, email, phone, department } = req.body;
+    
+    // Check if teacher exists
+    const existingTeacher = await Teacher.findById(id);
+    if (!existingTeacher) {
+      return res.status(404).json({ error: 'Teacher not found' });
+    }
+    
+    const updatedTeacher = await Teacher.update(id, { full_name, email, phone, department });
+    
+    // Log the action
+    await AuditLog.log({
+      school_id: existingTeacher.school_id,
+      actor: req.user.id,
+      action: 'UPDATE_TEACHER',
+      details: JSON.stringify({ 
+        before: { full_name: existingTeacher.full_name, email: existingTeacher.email },
+        after: { full_name, email }
+      })
+    });
+    
+    res.status(200).json(updatedTeacher);
+  } catch (error) {
+    console.error('Error in updateTeacher:', error);
+    res.status(500).json({ error: 'Failed to update teacher' });
+  }
+};
+
+export const deleteTeacher = async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // Check if teacher exists
+    const existingTeacher = await Teacher.findById(id);
+    if (!existingTeacher) {
+      return res.status(404).json({ error: 'Teacher not found' });
+    }
+    
+    await Teacher.delete(id);
+    
+    // Log the action
+    await AuditLog.log({
+      school_id: existingTeacher.school_id,
+      actor: req.user.id,
+      action: 'DELETE_TEACHER',
+      details: JSON.stringify({ teacher_code: existingTeacher.teacher_code })
+    });
+    
+    res.status(204).send();
+  } catch (error) {
+    console.error('Error in deleteTeacher:', error);
+    res.status(500).json({ error: 'Failed to delete teacher' });
   }
 };

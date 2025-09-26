@@ -12,4 +12,10 @@ router.get('/', studentController.getStudents);
 // Get a specific student by ID
 router.get('/:id', studentController.getStudentById);
 
+// Update a student
+router.put('/:id', studentController.updateStudent);
+
+// Delete a student
+router.delete('/:id', studentController.deleteStudent);
+
 export default router;

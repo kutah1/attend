@@ -1,8 +1,9 @@
-//sequential thinking mcp server
 {
+  "general": {
     "checkpointing": {
       "enabled": true
-    },
+    }
+  },
   "mcpServers": {
     "sequential-thinking": {
       "command": "npx",

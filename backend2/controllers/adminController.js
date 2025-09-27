@@ -55,7 +55,21 @@ export const updatePlan = async (req, res) => {
 
 export const getAllPlans = async (req, res) => {
   try {
-    const plans = PlanService.getPlanDetails();
+    const planLimits = PlanService.getPlanDetails();
+    // Format plans into a more user-friendly structure with enhanced information
+    const plans = Object.entries(planLimits).map(([plan_code, details]) => ({
+      plan_code,
+      name: details.name,
+      description: details.description,
+      limits: {
+        max_students: details.max_students,
+        max_teachers: details.max_teachers,
+        max_classes: details.max_classes,
+        features: details.features
+      },
+      recommended: plan_code === 'pro', // Highlight the pro plan
+      popular: plan_code === 'basic' // Mark basic plan as popular
+    }));
     res.status(200).json(plans);
   } catch (error) {
     console.error('Error in getAllPlans:', error);

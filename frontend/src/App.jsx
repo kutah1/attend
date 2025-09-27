@@ -2,6 +2,7 @@ import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { ToastContainer } from 'react-toastify';
+import { ThemeProvider } from 'next-themes';
 import { useAuthStore } from './store/authStore';
 
 // Import components
@@ -21,11 +22,17 @@ import TeacherDashboard from './pages/TeacherDashboard';
 
 const App = () => {
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      {/* Offline status banner */}
-      <OfflineBanner />
-      
-      <div className="flex-grow">
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      disableTransitionOnChange
+    >
+      <div className="min-h-screen bg-background flex flex-col dark-mode-transition">
+        {/* Offline status banner */}
+        <OfflineBanner />
+        
+        <div className="flex-grow">
         <Routes>
           {/* Public Routes */}
           <Route path="/login" element={<LoginPage />} />
@@ -93,6 +100,7 @@ const App = () => {
         )}
       </div>
     </div>
+    </ThemeProvider>
   );
 };
 

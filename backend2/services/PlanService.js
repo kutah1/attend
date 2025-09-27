@@ -3,24 +3,32 @@ import { getDbConnection } from '../config/db.js';
 // Plan definitions and limits
 const PLAN_LIMITS = {
   free: {
+    name: 'Free',
+    description: 'Perfect for small schools starting out',
     max_students: 50,
     max_teachers: 5,
     max_classes: 3,
     features: ['basic_attendance', 'basic_reports']
   },
   basic: {
+    name: 'Basic',
+    description: 'Great for growing schools',
     max_students: 200,
     max_teachers: 20,
     max_classes: 10,
     features: ['basic_attendance', 'basic_reports', 'csv_export']
   },
   pro: {
+    name: 'Professional',
+    description: 'Advanced features for larger schools',
     max_students: 1000,
     max_teachers: 100,
     max_classes: 50,
     features: ['basic_attendance', 'advanced_reports', 'csv_export', 'csv_import', 'analytics']
   },
   enterprise: {
+    name: 'Enterprise',
+    description: 'Unlimited resources and all features',
     max_students: -1, // Unlimited
     max_teachers: -1, // Unlimited
     max_classes: -1, // Unlimited

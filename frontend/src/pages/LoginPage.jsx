@@ -58,21 +58,21 @@ const LoginPage = () => {
           <div className="space-y-4">
             {/* Username/Teacher Code Field */}
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-1">
                 Teacher Code
               </label>
               <input
-                {...register('email', {
+                {...register('username', {
                   required: 'Teacher code is required'
                 })}
                 type="text"
                 className="block w-full px-3 py-3 border border-gray-300 rounded-lg shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 transition-colors"
-                placeholder="Enter your teacher code"
+                placeholder="Enter your teacher code (e.g., TCHR-001)"
               />
-              {errors.email && (
+              {errors.username && (
                 <p className="mt-1 text-sm text-red-600 flex items-center">
                   <AlertCircle className="h-4 w-4 mr-1" />
-                  {errors.email.message}
+                  {errors.username.message}
                 </p>
               )}
             </div>

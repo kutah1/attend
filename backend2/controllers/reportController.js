@@ -1,5 +1,6 @@
 import ReportService from '../services/ReportService.js';
 import { v4 as uuidv4 } from 'uuid';
+import UsageCounterService from '../services/usageCounterService.js';
 
 export const getClassReport = async (req, res) => {
   try {
@@ -36,12 +37,33 @@ export const exportCsv = async (req, res) => {
     if (!class_id) {
       return res.status(400).json({ error: 'Class ID is required' });
     }
+
+    // Verify user and school_id are present
+    if (!req.user || !req.user.school_id) {
+      return res.status(401).json({ 
+        error: 'Unauthorized: Valid authentication required' 
+      });
+    }
+
+    // Get school_id from params (set by middleware)
+    const schoolId = req.params.schoolId;
+    
+    // Check if school has exceeded CSV exports limit
+    const hasExceededLimit = await UsageCounterService.hasExceededLimit(schoolId, 'csv_exports');
+    if (hasExceededLimit) {
+      return res.status(403).json({ 
+        error: 'Monthly CSV export limit exceeded. Please upgrade your plan to export more reports.' 
+      });
+    }
     
     const csvExport = await ReportService.generateCsvExport(class_id, from, to);
     
     // Set headers for file download
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename=${csvExport.filename}`);
+    
+    // Track CSV export in usage counter
+    await UsageCounterService.incrementCounter(schoolId, 'csv_exports');
     
     res.status(200).send(csvExport.content);
   } catch (error) {

@@ -385,6 +385,7 @@ Follow these steps in order to test the complete API workflow:
      {
        "full_name": "John Doe",
        "email": "john@example.com",
+       "school_id": "{{schoolId}}",
        "role": "teacher",
        "department": "Math",
        "password": "password123"
@@ -534,14 +535,13 @@ Follow these steps in order to test the complete API workflow:
 
 1. Create a new request:
    - Method: `GET`
-   - URL: `{{baseUrl}}/students?class_id={{classId}}`
+   - URL: `{{baseUrl}}/students?class_id={{classId}}` or `{{baseUrl}}/students?school_id={{schoolId}}`
    - Headers: `Authorization: Bearer {{authToken}}`
 
 2. Send the request.
 
 3. Expected response (status code: 200):
-   - Array of student objects for the class.
-
+   - Array of student objects for the class or school.
 #### Get Student by ID
 
 1. Create a new request:
@@ -570,6 +570,7 @@ Follow these steps in order to test the complete API workflow:
    - Body (raw JSON):
      ```json
      {
+       "class_id": "{{classId}}",
        "first_name": "John Updated",
        "last_name": "Doe Updated"
      }
@@ -605,7 +606,9 @@ Follow these steps in order to test the complete API workflow:
        "student_code": "{{studentCode}}",
        "date": "2025-09-24",
        "status": "present",
-       "notes": "Arrived on time."
+       "notes": "Arrived on time.",
+       "class_id": "{{classId}}",
+       "school_id": "{{schoolId}}"
      }
      ```
 
@@ -627,19 +630,21 @@ Follow these steps in order to test the complete API workflow:
 
 1. Create a new request:
    - Method: `POST`
-   - URL: `{{baseUrl}}/attendance/mark/bulk?date=2025-09-24`
+   - URL: `{{baseUrl}}/attendance/mark/bulk?date=2025-09-24&class_id={{classId}}`
    - Headers: `Content-Type: application/json`, `Authorization: Bearer {{authToken}}`
    - Body (raw JSON):
      ```json
      [
-       { "student_code": "{{studentCode}}", "status": "present" }
+       { "student_code": "{{studentCode}}", "status": "present", "notes": "Optional notes" }
      ]
      ```
 
 2. Send the request.
 
-3. Expected response (status code: 200):
-   - Array of attendance record objects.
+3. Expected response (status code: 200 or 207 for partial success):
+   - Array of attendance record objects, or an object with success_count and conflicts if partial success.
+
+*Note: The `school_id` and `teacher_code` are derived from the authenticated user's token.*
 
 #### Get Attendance Records
 
@@ -647,14 +652,13 @@ Follow these steps in order to test the complete API workflow:
 
 1. Create a new request:
    - Method: `GET`
-   - URL: `{{baseUrl}}/attendance?class_id={{classId}}&date=2025-09-24`
+   - URL: `{{baseUrl}}/attendance?class_id={{classId}}&date=2025-09-24` OR `{{baseUrl}}/attendance?student_code={{studentCode}}`
    - Headers: `Authorization: Bearer {{authToken}}`
 
 2. Send the request.
 
 3. Expected response (status code: 200):
-   - Array of attendance records for the specified class and date.
-
+   - Array of attendance records for the specified class and date, or for the specified student.
 #### Update an Attendance Record
 
 1. Create a new request:
@@ -665,7 +669,8 @@ Follow these steps in order to test the complete API workflow:
      ```json
      {
        "status": "late",
-       "notes": "Arrived 15 minutes late."
+       "notes": "Arrived 15 minutes late.",
+       "date": "2025-09-24"
      }
      ```
 
@@ -711,7 +716,7 @@ Follow these steps in order to test the complete API workflow:
 
 1. Create a new request:
    - Method: `GET`
-   - URL: `{{baseUrl}}/reports/student/{{studentId}}`
+   - URL: `{{baseUrl}}/reports/student/{{studentId}}` (where `{{studentId}}` is the student's UUID)
    - Headers: `Authorization: Bearer {{authToken}}`
 
 2. Send the request.
@@ -720,7 +725,7 @@ Follow these steps in order to test the complete API workflow:
    ```json
    {
      "student_code": "STU-001",
-     "student_id": "student_id",
+     "student_id": "student_uuid",
      "class_name": "Class 1A",
      "attendance_records": [...],
      "stats": {
@@ -884,7 +889,7 @@ Follow these steps in order to test the complete API workflow:
 
 1. Create a new request:
    - Method: `POST`
-   - URL: `{{baseUrl}}/backup/csv?class_id={{classId}}`
+   - URL: `{{baseUrl}}/backup/csv?class_id={{classId}}&from=2025-09-01&to=2025-09-30`
    - Headers: `Authorization: Bearer {{authToken}}`
 
 2. Send the request.

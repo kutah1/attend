@@ -26,8 +26,8 @@ class ConflictResolver {
       }
       
       // Check if the local record is more recent
-      const localDate = new Date(localRecord.updated_at);
-      const newDate = new Date(attendanceData.local_updated_at || attendanceData.updated_at);
+      const localDate = new Date(localRecord.local_updated_at || localRecord.updated_at);
+      const newDate = new Date(attendanceData.local_updated_at);
       
       if (localDate > newDate) {
         // Local record is more recent, return conflict

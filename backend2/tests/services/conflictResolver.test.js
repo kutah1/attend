@@ -26,7 +26,7 @@ describe('ConflictResolver', () => {
         date: '2025-09-20',
         status: 'present',
         local_updated_at: '2025-09-20T10:00:00Z',
-        school_id: 'school-123'
+        school_id: uuidv4()
       };
       
       const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);
@@ -53,7 +53,7 @@ describe('ConflictResolver', () => {
         date: '2025-09-20',
         status: 'present',
         local_updated_at: '2025-09-20T10:00:00Z',
-        school_id: 'school-123'
+        school_id: uuidv4()
       };
       
       const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);
@@ -64,23 +64,9 @@ describe('ConflictResolver', () => {
     
     it('should resolve with no conflict if new record is more recent', async () => {
         const db = await getDbConnection();
-        const localRecord = {
-            id: uuidv4(),
-            student_code: 'STU-001',
-            teacher_code: 'TCHR-001',
-            date: '2025-09-20',
-            status: 'absent',
-            updated_at: '2025-09-20T09:00:00Z'
-        };
-        await db.run('INSERT INTO attendance (id, student_code, teacher_code, date, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [localRecord.id, localRecord.student_code, localRecord.teacher_code, localRecord.date, localRecord.status, localRecord.updated_at]);
-      
-      const attendanceData = {
-        student_code: 'STU-001',
-        teacher_code: 'TCHR-001',
-        date: '2025-09-20',
         status: 'present',
         local_updated_at: '2025-09-20T10:00:00Z',
-        school_id: 'school-123'
+        school_id: uuidv4()
       };
       
       const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);

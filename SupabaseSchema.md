@@ -72,9 +72,9 @@ CREATE INDEX IF NOT EXISTS idx_attendance_school_date ON public.attendance(schoo
 -- AUDIT LOGS
 CREATE TABLE IF NOT EXISTS public.audit_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  school_id uuid REFERENCES public.schools(id) ON DELETE SET NULL,
-  actor text, -- teacher_code | system | admin
-  action text, -- attendance_mark | attendance_override | teacher_approve | plan_update
+  school_id text, -- Changed from uuid to text to accommodate non-UUID values
+  actor text NOT NULL, -- teacher_code | system | admin
+  action text NOT NULL, -- attendance_mark | attendance_override | teacher_approve | plan_update
   details jsonb, -- previous and incoming payloads, reason
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -101,3 +101,23 @@ CREATE TABLE IF NOT EXISTS public.usage_counters (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(school_id, month_year)
 );
+
+-- GAMIFICATION LEADERBOARDS
+CREATE TABLE IF NOT EXISTS public.gamification_leaderboards (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
+  leaderboard jsonb NOT NULL, -- Store leaderboard data as JSONB
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_gamification_leaderboards_school ON public.gamification_leaderboards(school_id);
+
+-- GAMIFICATION CHARTS
+CREATE TABLE IF NOT EXISTS public.gamification_charts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  class_id uuid NOT NULL REFERENCES public.classes(id) ON DELETE CASCADE,
+  chart_data jsonb NOT NULL, -- Store chart data as JSONB
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_gamification_charts_class ON public.gamification_charts(class_id);

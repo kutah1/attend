@@ -216,8 +216,8 @@ class SupabaseService {
         student_code: student.student_code,
         class_id: student.class_id,
         school_id: student.school_id,
-        is_active: student.is_active,
-        enrolled_at: student.enrolled_at,
+        is_active: student.is_active === false ? false : true, // Ensure boolean value, default to true
+        enrolled_at: student.enrolled_at || new Date().toISOString().split('T')[0], // Default to today
         created_at: new Date().toISOString()
       };
       

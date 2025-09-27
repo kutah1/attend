@@ -1,504 +1,497 @@
-import React, { useState } from 'react';
+
+import React, { useState, useEffect } from 'react';
 import { 
-  Trophy, 
-  Star, 
-  Target, 
-  Award, 
-  TrendingUp, 
-  Calendar,
-  Users,
-  BookOpen,
-  Clock,
-  Zap,
-  Crown,
-  Medal,
-  Gift,
-  Flame
+  Trophy, Crown, Medal, Calendar, BarChart3, ChevronRight, Users, ArrowUp, 
+  ArrowDown, Minus, TrendingUp, RefreshCw, Award, Star
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
-import { Badge } from './ui/badge';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
 import { Button } from './ui/button';
-import { Progress } from './ui/progress';
+import { Badge } from './ui/badge';
+import gamificationService from '../services/gamificationService';
+import classService from '../services/classService';
+import { useAuthStore } from '../store/authStore';
+import { toast } from 'sonner';
+
+// Class Attendance Chart Component
+const ClassAttendanceChart = ({ classData }) => {
+  if (!classData || !classData.daily_data) {
+    return (
+      <div className="flex items-center justify-center h-40">
+        <p className="text-gray-500">No chart data available</p>
+      </div>
+    );
+  }
+
+  // Get the last 10 days of data for display
+  const chartData = classData.daily_data.slice(-10);
+  
+  // Find max value for scaling
+  const maxValue = Math.max(...chartData.map(d => d.attendance_rate));
+  
+  return (
+    <div className="mt-4">
+      <div className="flex flex-col space-y-2">
+        <div className="flex justify-between text-xs text-gray-500">
+          <span>Last 10 days</span>
+          <span>{maxValue}%</span>
+        </div>
+        
+        <div className="flex items-end h-32 space-x-2">
+          {chartData.map((day, i) => (
+            <div key={i} className="flex flex-col items-center flex-1">
+              <div 
+                className="w-full bg-blue-500 rounded-sm hover:bg-blue-600 transition-all cursor-pointer"
+                style={{ 
+                  height: `${(day.attendance_rate / Math.max(maxValue, 100)) * 100}%`,
+                  minHeight: '4px'
+                }}
+                title={`${day.date}: ${day.attendance_rate}%`}
+              ></div>
+              <span className="text-xs mt-1 text-gray-500">
+                {new Date(day.date).getDate()}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+      
+      <div className="mt-4">
+        <div className="flex justify-between items-center">
+          <div className="flex space-x-4">
+            {classData.trends.attendance_rate && (
+              <div className="flex items-center">
+                {classData.trends.attendance_rate.trend === 'up' ? (
+                  <ArrowUp className="h-4 w-4 text-green-500 mr-1" />
+                ) : classData.trends.attendance_rate.trend === 'down' ? (
+                  <ArrowDown className="h-4 w-4 text-red-500 mr-1" />
+                ) : (
+                  <Minus className="h-4 w-4 text-gray-500 mr-1" />
+                )}
+                <span className="text-sm">
+                  {classData.trends.attendance_rate.value}%
+                </span>
+              </div>
+            )}
+          </div>
+          <span className="text-xs text-gray-500">
+            {classData.period === 'month' ? 'Monthly' : 'Weekly'} Average
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Achievement Card Component
+const AchievementCard = ({ title, icon, progress, maxProgress, description, achieved }) => {
+  const Icon = icon;
+  const progressPercent = Math.min(100, (progress / maxProgress) * 100);
+  
+  return (
+    <div className={`border rounded-lg p-4 ${achieved ? 'bg-blue-50 border-blue-200' : 'bg-white'}`}>
+      <div className="flex items-center mb-2">
+        <div className={`p-2 rounded-full ${achieved ? 'bg-blue-500 text-white' : 'bg-gray-100'}`}>
+          <Icon className="h-5 w-5" />
+        </div>
+        <h3 className="ml-3 font-medium">{title}</h3>
+        {achieved && (
+          <Badge className="ml-auto bg-blue-500">
+            Achieved
+          </Badge>
+        )}
+      </div>
+      
+      <p className="text-sm text-gray-600 mb-3">{description}</p>
+      
+      <div className="w-full bg-gray-200 rounded-full h-2 mb-1">
+        <div 
+          className={`h-2 rounded-full ${achieved ? 'bg-blue-500' : 'bg-gray-400'}`} 
+          style={{ width: `${progressPercent}%` }}
+        ></div>
+      </div>
+      
+      <div className="flex justify-between text-xs text-gray-500">
+        <span>{progress}</span>
+        <span>{maxProgress}</span>
+      </div>
+    </div>
+  );
+};
 
 const GamificationHub = () => {
-  const [activeTab, setActiveTab] = useState('overview');
+  const [leaderboardData, setLeaderboardData] = useState([]);
+  const [classCharts, setClassCharts] = useState({});
+  const [classes, setClasses] = useState([]);
+  const [selectedClassId, setSelectedClassId] = useState(null);
+  const [selectedPeriod, setSelectedPeriod] = useState('month');
+  const [loading, setLoading] = useState(true);
+  const [chartsLoading, setChartsLoading] = useState(false);
+  const { user } = useAuthStore();
 
-  // Mock user progress data
-  const userStats = {
-    totalPoints: 2450,
-    level: 8,
-    nextLevelPoints: 2800,
-    streak: 15,
-    rank: 3,
-    totalUsers: 127
+  useEffect(() => {
+    if (user?.school_id) {
+      fetchLeaderboard();
+      fetchClasses();
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (selectedClassId) {
+      fetchClassCharts(selectedClassId, selectedPeriod);
+    }
+  }, [selectedClassId, selectedPeriod]);
+
+  const fetchLeaderboard = async () => {
+    try {
+      setLoading(true);
+      const response = await gamificationService.getTeacherLeaderboard(user.school_id);
+      setLeaderboardData(response.leaderboard || []);
+    } catch (err) {
+      console.error('Error fetching leaderboard:', err);
+      toast.error('Failed to load leaderboard: ' + (err.response?.data?.error || err.message));
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const achievements = [
-    {
+  const fetchClasses = async () => {
+    try {
+      const classesData = await classService.getClassesBySchool(user.school_id);
+      setClasses(classesData);
+      if (classesData.length > 0) {
+        setSelectedClassId(classesData[0].id);
+      }
+    } catch (err) {
+      console.error('Error fetching classes:', err);
+      toast.error('Failed to load classes: ' + (err.response?.data?.error || err.message));
+    }
+  };
+
+  const fetchClassCharts = async (classId, period) => {
+    try {
+      setChartsLoading(true);
+      const chartsData = await gamificationService.getClassCharts(classId, period);
+      setClassCharts(prev => ({
+        ...prev,
+        [classId]: chartsData
+      }));
+    } catch (err) {
+      console.error('Error fetching class charts:', err);
+      toast.error('Failed to load class charts: ' + (err.response?.data?.error || err.message));
+    } finally {
+      setChartsLoading(false);
+    }
+  };
+
+  // Determine user's rank in leaderboard
+  const getUserRank = () => {
+    if (!user || !leaderboardData.length) return null;
+    
+    const userIndex = leaderboardData.findIndex(teacher => teacher.teacher_code === user.teacher_code);
+    return userIndex !== -1 ? userIndex + 1 : null;
+  };
+
+  const userRank = getUserRank();
+
+  const mockAchievements = [
+    { 
       id: 1,
-      title: 'Perfect Week',
-      description: 'Complete all tasks for 7 consecutive days',
+      title: 'Attendance Master',
       icon: Calendar,
-      points: 500,
-      earned: true,
-      earnedDate: '2024-01-15',
-      rarity: 'rare'
+      progress: 245,
+      maxProgress: 500,
+      description: 'Record attendance for 500 student days',
+      achieved: false
     },
-    {
+    { 
       id: 2,
-      title: 'Data Master',
-      description: 'Enter 100% accurate attendance data for a month',
-      icon: Target,
-      points: 750,
-      earned: true,
-      earnedDate: '2024-01-10',
-      rarity: 'epic'
+      title: 'Perfect Week',
+      icon: Award,
+      progress: 1,
+      maxProgress: 1,
+      description: '100% attendance for all your classes in a week',
+      achieved: true
     },
-    {
+    { 
       id: 3,
-      title: 'Team Leader',
-      description: 'Help 10 colleagues complete their tasks',
-      icon: Users,
-      points: 300,
-      earned: false,
-      progress: 7,
-      total: 10,
-      rarity: 'common'
+      title: 'Consistent Teacher',
+      icon: RefreshCw,
+      progress: 10,
+      maxProgress: 30,
+      description: 'Submit attendance records for 30 days in a row',
+      achieved: false
     },
-    {
+    { 
       id: 4,
-      title: 'Report Wizard',
-      description: 'Generate 50 comprehensive reports',
-      icon: BookOpen,
-      points: 400,
-      earned: false,
-      progress: 23,
-      total: 50,
-      rarity: 'uncommon'
-    },
-    {
-      id: 5,
-      title: 'Speed Demon',
-      description: 'Complete daily tasks in under 30 minutes',
-      icon: Zap,
-      points: 200,
-      earned: true,
-      earnedDate: '2024-01-20',
-      rarity: 'common'
-    },
-    {
-      id: 6,
-      title: 'Legendary Educator',
-      description: 'Achieve 99% average attendance rate',
-      icon: Crown,
-      points: 1000,
-      earned: false,
-      progress: 94,
-      total: 99,
-      rarity: 'legendary'
+      title: 'Report Expert',
+      icon: BarChart3,
+      progress: 5,
+      maxProgress: 5,
+      description: 'Generate 5 different attendance reports',
+      achieved: true
     }
   ];
 
-  const leaderboard = [
-    { rank: 1, name: 'Dr. Sarah Johnson', points: 3250, level: 12, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=sarah', trend: 'up' },
-    { rank: 2, name: 'Mr. John Smith', points: 2890, level: 10, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=john', trend: 'up' },
-    { rank: 3, name: 'You', points: 2450, level: 8, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=user', trend: 'same', isCurrentUser: true },
-    { rank: 4, name: 'Ms. Emily Davis', points: 2200, level: 8, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=emily', trend: 'down' },
-    { rank: 5, name: 'Mr. David Wilson', points: 1950, level: 7, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=david', trend: 'up' }
-  ];
-
-  const dailyChallenges = [
-    {
-      id: 1,
-      title: 'Early Bird',
-      description: 'Record attendance before 9:00 AM',
-      points: 50,
-      completed: true,
-      icon: Clock
-    },
-    {
-      id: 2,
-      title: 'Perfect Records',
-      description: 'Update all student records with 100% accuracy',
-      points: 75,
-      completed: false,
-      progress: 80,
-      icon: Target
-    },
-    {
-      id: 3,
-      title: 'Team Collaboration',
-      description: 'Share insights with 3 colleagues',
-      points: 40,
-      completed: false,
-      progress: 33,
-      icon: Users
+  const renderLeaderboard = () => {
+    if (loading) {
+      return (
+        <div className="flex justify-center items-center py-10">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+        </div>
+      );
     }
-  ];
 
-  const getRarityColor = (rarity) => {
-    switch (rarity) {
-      case 'common': return 'text-gray-600 bg-gray-100';
-      case 'uncommon': return 'text-green-600 bg-green-100';
-      case 'rare': return 'text-blue-600 bg-blue-100';
-      case 'epic': return 'text-purple-600 bg-purple-100';
-      case 'legendary': return 'text-yellow-600 bg-yellow-100';
-      default: return 'text-gray-600 bg-gray-100';
+    if (leaderboardData.length === 0) {
+      return (
+        <div className="py-10 text-center">
+          <Trophy className="h-16 w-16 mx-auto text-gray-300" />
+          <p className="mt-4 text-gray-500">No leaderboard data available yet.</p>
+          <p className="text-sm text-gray-400 mt-2">Start marking attendance to appear on the leaderboard!</p>
+        </div>
+      );
     }
-  };
 
-  const getRarityIcon = (rarity) => {
-    switch (rarity) {
-      case 'common': return Star;
-      case 'uncommon': return Award;
-      case 'rare': return Medal;
-      case 'epic': return Trophy;
-      case 'legendary': return Crown;
-      default: return Star;
-    }
-  };
-
-  const renderOverview = () => (
-    <div className="space-y-6">
-      {/* User Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="text-center">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-center mb-3">
-              <div className="p-3 bg-blue-100 rounded-full">
-                <Star className="h-6 w-6 text-blue-600" />
-              </div>
-            </div>
-            <h3 className="text-2xl font-bold text-gray-900">{userStats.totalPoints.toLocaleString()}</h3>
-            <p className="text-sm text-gray-600">Total Points</p>
-          </CardContent>
-        </Card>
-
-        <Card className="text-center">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-center mb-3">
-              <div className="p-3 bg-purple-100 rounded-full">
-                <TrendingUp className="h-6 w-6 text-purple-600" />
-              </div>
-            </div>
-            <h3 className="text-2xl font-bold text-gray-900">Level {userStats.level}</h3>
-            <p className="text-sm text-gray-600">Current Level</p>
-          </CardContent>
-        </Card>
-
-        <Card className="text-center">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-center mb-3">
-              <div className="p-3 bg-orange-100 rounded-full">
-                <Flame className="h-6 w-6 text-orange-600" />
-              </div>
-            </div>
-            <h3 className="text-2xl font-bold text-gray-900">{userStats.streak}</h3>
-            <p className="text-sm text-gray-600">Day Streak</p>
-          </CardContent>
-        </Card>
-
-        <Card className="text-center">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-center mb-3">
-              <div className="p-3 bg-green-100 rounded-full">
-                <Trophy className="h-6 w-6 text-green-600" />
-              </div>
-            </div>
-            <h3 className="text-2xl font-bold text-gray-900">#{userStats.rank}</h3>
-            <p className="text-sm text-gray-600">Rank</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Level Progress */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center space-x-2">
-            <TrendingUp className="h-5 w-5" />
-            <span>Level Progress</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            <div className="flex justify-between items-center">
-              <span className="font-medium">Level {userStats.level}</span>
-              <span className="font-medium">Level {userStats.level + 1}</span>
-            </div>
-            <Progress 
-              value={(userStats.totalPoints / userStats.nextLevelPoints) * 100} 
-              className="h-3"
-            />
-            <div className="flex justify-between text-sm text-gray-600">
-              <span>{userStats.totalPoints} points</span>
-              <span>{userStats.nextLevelPoints - userStats.totalPoints} points to next level</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Daily Challenges */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center space-x-2">
-            <Target className="h-5 w-5" />
-            <span>Daily Challenges</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {dailyChallenges.map((challenge) => {
-              const Icon = challenge.icon;
-              return (
-                <div key={challenge.id} className="flex items-center justify-between p-4 border rounded-lg">
-                  <div className="flex items-center space-x-4">
-                    <div className={`p-2 rounded-lg ${challenge.completed ? 'bg-green-100' : 'bg-gray-100'}`}>
-                      <Icon className={`h-5 w-5 ${challenge.completed ? 'text-green-600' : 'text-gray-600'}`} />
-                    </div>
-                    <div>
-                      <h4 className="font-medium text-gray-900">{challenge.title}</h4>
-                      <p className="text-sm text-gray-600">{challenge.description}</p>
-                      {challenge.progress && !challenge.completed && (
-                        <div className="mt-2">
-                          <Progress value={challenge.progress} className="h-2 w-32" />
-                          <span className="text-xs text-gray-500">{challenge.progress}% complete</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <Badge variant={challenge.completed ? "success" : "secondary"}>
-                      {challenge.points} pts
-                    </Badge>
-                    {challenge.completed && (
-                      <p className="text-xs text-green-600 mt-1">Completed!</p>
-                    )}
+    return (
+      <div className="space-y-4">
+        {/* Top 3 Podium */}
+        <div className="flex justify-center items-end h-44 mb-8">
+          {leaderboardData.slice(0, 3).map((teacher, idx) => {
+            // Determine podium heights and styles
+            const heights = ['h-28', 'h-36', 'h-20'];
+            const positions = ['order-2', 'order-1', 'order-3'];
+            const colors = ['bg-gray-100 border-gray-200', 'bg-blue-100 border-blue-300', 'bg-orange-50 border-orange-200'];
+            const icons = [<Medal className="h-6 w-6 text-gray-500" />, <Crown className="h-6 w-6 text-yellow-500" />, <Medal className="h-6 w-6 text-orange-400" />];
+            
+            return (
+              <div key={teacher.teacher_code} className={`${positions[idx]} px-2 flex-1 flex flex-col items-center`}>
+                <div className="mb-2 w-16 h-16 rounded-full bg-white border-2 border-gray-200 flex items-center justify-center shadow-md overflow-hidden">
+                  <div className="flex flex-col items-center">
+                    {icons[idx]}
+                    <span className="text-xs font-semibold mt-1">{idx === 0 ? '2nd' : idx === 1 ? '1st' : '3rd'}</span>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
-
-  const renderAchievements = () => (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      {achievements.map((achievement) => {
-        const Icon = achievement.icon;
-        const RarityIcon = getRarityIcon(achievement.rarity);
+                <div className={`w-full ${heights[idx]} ${colors[idx]} rounded-t-lg border flex flex-col items-center justify-end p-3`}>
+                  <p className="font-bold truncate max-w-full">{teacher.teacher_code}</p>
+                  <p className="text-sm">{teacher.stats.total_records} records</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
         
-        return (
-          <Card key={achievement.id} className={`transition-all duration-200 hover:shadow-lg ${achievement.earned ? 'border-green-200 bg-green-50' : 'border-gray-200'}`}>
-            <CardContent className="p-6">
-              <div className="flex items-start justify-between mb-4">
-                <div className={`p-3 rounded-lg ${achievement.earned ? 'bg-green-100' : 'bg-gray-100'}`}>
-                  <Icon className={`h-6 w-6 ${achievement.earned ? 'text-green-600' : 'text-gray-600'}`} />
-                </div>
-                <div className="flex items-center space-x-2">
-                  <RarityIcon className="h-4 w-4" />
-                  <Badge className={getRarityColor(achievement.rarity)}>
-                    {achievement.rarity}
-                  </Badge>
-                </div>
-              </div>
-              
-              <h3 className="font-semibold text-gray-900 mb-2">{achievement.title}</h3>
-              <p className="text-sm text-gray-600 mb-4">{achievement.description}</p>
-              
-              {achievement.earned ? (
-                <div className="space-y-2">
-                  <Badge variant="success" className="w-full justify-center">
-                    <Award className="h-3 w-3 mr-1" />
-                    Earned {achievement.points} points
-                  </Badge>
-                  <p className="text-xs text-green-600 text-center">
-                    Earned on {new Date(achievement.earnedDate).toLocaleDateString()}
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {achievement.progress && (
-                    <div>
-                      <div className="flex justify-between text-sm mb-1">
-                        <span>Progress</span>
-                        <span>{achievement.progress}/{achievement.total}</span>
-                      </div>
-                      <Progress value={(achievement.progress / achievement.total) * 100} className="h-2" />
-                    </div>
-                  )}
-                  <Badge variant="secondary" className="w-full justify-center">
-                    {achievement.points} points
-                  </Badge>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        );
-      })}
-    </div>
-  );
-
-  const renderLeaderboard = () => (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center space-x-2">
-          <Trophy className="h-5 w-5" />
-          <span>School Leaderboard</span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          {leaderboard.map((user) => (
+        {/* Remaining Leaderboard */}
+        <div className="space-y-2">
+          {leaderboardData.slice(3).map((teacher, idx) => (
             <div 
-              key={user.rank} 
-              className={`flex items-center justify-between p-4 rounded-lg border ${user.isCurrentUser ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-white'}`}
+              key={teacher.teacher_code} 
+              className={`flex items-center justify-between p-3 rounded-lg border ${
+                teacher.teacher_code === user?.teacher_code ? 'bg-blue-50 border-blue-200' : 'bg-white'
+              }`}
             >
-              <div className="flex items-center space-x-4">
-                <div className="flex items-center justify-center w-8 h-8 rounded-full bg-gray-100 font-bold text-gray-900">
-                  {user.rank === 1 && <Crown className="h-4 w-4 text-yellow-500" />}
-                  {user.rank === 2 && <Medal className="h-4 w-4 text-gray-400" />}
-                  {user.rank === 3 && <Medal className="h-4 w-4 text-orange-400" />}
-                  {user.rank > 3 && user.rank}
+              <div className="flex items-center">
+                <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center font-medium">
+                  {idx + 4}
                 </div>
-                
-                <img
-                  src={user.avatar}
-                  alt={user.name}
-                  className="w-10 h-10 rounded-full"
-                />
-                
-                <div>
-                  <h4 className={`font-medium ${user.isCurrentUser ? 'text-blue-900' : 'text-gray-900'}`}>
-                    {user.name}
-                  </h4>
-                  <p className="text-sm text-gray-600">Level {user.level}</p>
+                <div className="ml-3">
+                  <p className="font-medium">{teacher.teacher_code}</p>
+                  <p className="text-xs text-gray-500">{teacher.role}</p>
                 </div>
               </div>
-              
               <div className="text-right">
-                <p className="font-bold text-gray-900">{user.points.toLocaleString()} pts</p>
-                <div className="flex items-center space-x-1">
-                  {user.trend === 'up' && <TrendingUp className="h-3 w-3 text-green-500" />}
-                  {user.trend === 'down' && <TrendingUp className="h-3 w-3 text-red-500 rotate-180" />}
-                  <span className={`text-xs ${user.trend === 'up' ? 'text-green-500' : user.trend === 'down' ? 'text-red-500' : 'text-gray-500'}`}>
-                    {user.trend === 'up' ? '+12' : user.trend === 'down' ? '-5' : '±0'}
-                  </span>
-                </div>
+                <p className="font-semibold">{teacher.stats.total_records} records</p>
+                <p className="text-xs text-gray-500">
+                  {teacher.stats.streak > 0 ? (
+                    <span className="flex items-center text-green-600">
+                      <RefreshCw className="h-3 w-3 mr-1" />
+                      {teacher.stats.streak} day streak
+                    </span>
+                  ) : 'No current streak'}
+                </p>
               </div>
             </div>
           ))}
         </div>
         
-        <div className="mt-6 text-center">
-          <Button variant="outline">
-            View Full Leaderboard
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  );
-
-  const renderRewards = () => (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center space-x-2">
-            <Gift className="h-5 w-5" />
-            <span>Available Rewards</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[
-              { name: 'Coffee Voucher', cost: 500, description: 'Free coffee from school cafeteria', available: true },
-              { name: 'Extra Day Off', cost: 2000, description: 'One additional personal day', available: false },
-              { name: 'Parking Spot', cost: 1500, description: 'Reserved parking for one month', available: true },
-              { name: 'Lunch Voucher', cost: 300, description: 'Free lunch for one week', available: true },
-              { name: 'School Merchandise', cost: 800, description: 'School branded items', available: true },
-              { name: 'Professional Development', cost: 3000, description: 'Conference attendance funding', available: false }
-            ].map((reward, index) => (
-              <Card key={index} className={`${reward.available ? 'border-green-200' : 'border-gray-200 opacity-50'}`}>
-                <CardContent className="p-4">
-                  <div className="flex items-center justify-center mb-3">
-                    <Gift className={`h-8 w-8 ${reward.available ? 'text-green-600' : 'text-gray-400'}`} />
+        {/* User's Rank Card */}
+        {userRank && (
+          <Card className="mt-6 bg-gradient-to-r from-blue-50 to-blue-100 border-blue-200">
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center">
+                  <div className="bg-blue-600 text-white rounded-full w-10 h-10 flex items-center justify-center">
+                    {userRank <= 3 ? (
+                      userRank === 1 ? <Crown className="h-5 w-5" /> :
+                      <Medal className="h-5 w-5" />
+                    ) : userRank}
                   </div>
-                  <h4 className="font-medium text-center mb-2">{reward.name}</h4>
-                  <p className="text-sm text-gray-600 text-center mb-3">{reward.description}</p>
-                  <div className="text-center">
-                    <Badge variant={reward.available ? "default" : "secondary"}>
-                      {reward.cost} points
-                    </Badge>
-                    {reward.available && (
-                      <Button size="sm" className="w-full mt-3" disabled={userStats.totalPoints < reward.cost}>
-                        {userStats.totalPoints >= reward.cost ? 'Redeem' : 'Insufficient Points'}
-                      </Button>
-                    )}
+                  <div className="ml-3">
+                    <p className="text-sm">Your Ranking</p>
+                    <p className="font-bold text-blue-800">{userRank === 1 ? '1st' : userRank === 2 ? '2nd' : userRank === 3 ? '3rd' : `${userRank}th`} Place</p>
                   </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
-
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: TrendingUp },
-    { id: 'achievements', label: 'Achievements', icon: Award },
-    { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
-    { id: 'rewards', label: 'Rewards', icon: Gift }
-  ];
-
-  const renderTabContent = () => {
-    switch (activeTab) {
-      case 'achievements':
-        return renderAchievements();
-      case 'leaderboard':
-        return renderLeaderboard();
-      case 'rewards':
-        return renderRewards();
-      default:
-        return renderOverview();
-    }
+                </div>
+                <Button size="sm" variant="outline" className="border-blue-300" onClick={fetchLeaderboard}>
+                  <RefreshCw className="h-4 w-4 mr-1" />
+                  Refresh
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    );
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 md:p-6">
-      <div className="max-w-6xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="text-center">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">Achievement Hub</h1>
-          <p className="text-gray-600">Track your progress, earn rewards, and compete with colleagues</p>
+    <div className="space-y-8">
+      <h1 className="text-2xl font-bold">Achievements & Gamification</h1>
+      
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Teacher Leaderboard */}
+        <div className="lg:col-span-1">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center">
+                <Trophy className="h-5 w-5 mr-2 text-yellow-500" />
+                Teacher Leaderboard
+              </CardTitle>
+              <CardDescription>
+                Top teachers by attendance records submitted
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {renderLeaderboard()}
+            </CardContent>
+          </Card>
         </div>
-
-        {/* Tabs */}
-        <div className="border-b border-gray-200">
-          <nav className="flex space-x-8 overflow-x-auto">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center space-x-2 py-4 px-1 border-b-2 font-medium text-sm whitespace-nowrap ${
-                    activeTab === tab.id
-                      ? 'border-blue-500 text-blue-600'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                  }`}
+        
+        {/* Class Attendance Charts */}
+        <div className="lg:col-span-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center">
+                <BarChart3 className="h-5 w-5 mr-2 text-blue-500" />
+                Class Attendance Charts
+              </CardTitle>
+              <div className="flex justify-between items-center mt-2">
+                <select 
+                  className="border rounded-md p-2 text-sm" 
+                  value={selectedClassId || ''}
+                  onChange={(e) => setSelectedClassId(e.target.value)}
+                  disabled={classes.length === 0}
                 >
-                  <Icon className="h-4 w-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+                  {classes.length === 0 && (
+                    <option value="">No classes available</option>
+                  )}
+                  {classes.map(cls => (
+                    <option key={cls.id} value={cls.id}>
+                      {cls.name}
+                    </option>
+                  ))}
+                </select>
+                
+                <div className="flex border rounded-md overflow-hidden">
+                  <button 
+                    className={`px-3 py-1.5 text-sm ${selectedPeriod === 'week' ? 'bg-blue-100 font-medium' : 'bg-white'}`}
+                    onClick={() => setSelectedPeriod('week')}
+                  >
+                    Week
+                  </button>
+                  <button 
+                    className={`px-3 py-1.5 text-sm ${selectedPeriod === 'month' ? 'bg-blue-100 font-medium' : 'bg-white'}`}
+                    onClick={() => setSelectedPeriod('month')}
+                  >
+                    Month
+                  </button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {chartsLoading ? (
+                <div className="flex justify-center items-center py-10">
+                  <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600"></div>
+                </div>
+              ) : selectedClassId && classCharts[selectedClassId] ? (
+                <ClassAttendanceChart classData={classCharts[selectedClassId]} />
+              ) : (
+                <div className="py-10 text-center">
+                  <BarChart3 className="h-16 w-16 mx-auto text-gray-300" />
+                  <p className="mt-4 text-gray-500">No chart data available.</p>
+                  <p className="text-sm text-gray-400 mt-2">Select a class to view attendance charts.</p>
+                </div>
+              )}
+              
+              {selectedClassId && classCharts[selectedClassId] && (
+                <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="p-4 bg-green-50 rounded-lg border border-green-200">
+                    <p className="text-sm text-green-800">Present Rate</p>
+                    <div className="flex items-center mt-1">
+                      <p className="text-2xl font-bold text-green-700">
+                        {classCharts[selectedClassId]?.trends?.present_rate?.value || '0.00'}%
+                      </p>
+                      {classCharts[selectedClassId]?.trends?.present_rate?.trend === 'up' && (
+                        <ArrowUp className="h-5 w-5 text-green-600 ml-2" />
+                      )}
+                    </div>
+                  </div>
+                  
+                  <div className="p-4 bg-red-50 rounded-lg border border-red-200">
+                    <p className="text-sm text-red-800">Absent Rate</p>
+                    <div className="flex items-center mt-1">
+                      <p className="text-2xl font-bold text-red-700">
+                        {classCharts[selectedClassId]?.trends?.absent_rate?.value || '0.00'}%
+                      </p>
+                      {classCharts[selectedClassId]?.trends?.absent_rate?.trend === 'down' && (
+                        <ArrowDown className="h-5 w-5 text-green-600 ml-2" />
+                      )}
+                    </div>
+                  </div>
+                  
+                  <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
+                    <p className="text-sm text-blue-800">Total Attendance</p>
+                    <div className="flex items-center mt-1">
+                      <p className="text-2xl font-bold text-blue-700">
+                        {classCharts[selectedClassId]?.trends?.attendance_rate?.value || '0.00'}%
+                      </p>
+                      {classCharts[selectedClassId]?.trends?.attendance_rate?.trend === 'up' && (
+                        <TrendingUp className="h-5 w-5 text-blue-600 ml-2" />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          
+          {/* Teacher Achievements */}
+          <Card className="mt-6">
+            <CardHeader>
+              <CardTitle className="flex items-center">
+                <Star className="h-5 w-5 mr-2 text-yellow-500" />
+                Your Achievements
+              </CardTitle>
+              <CardDescription>
+                Track your progress and unlock badges
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {mockAchievements.map(achievement => (
+                  <AchievementCard 
+                    key={achievement.id} 
+                    {...achievement}
+                  />
+                ))}
+              </div>
+              
+              <div className="mt-6 text-center">
+                <Button className="w-full sm:w-auto">
+                  View All Achievements
+                  <ChevronRight className="h-4 w-4 ml-1" />
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </div>
-
-        {/* Content */}
-        {renderTabContent()}
       </div>
     </div>
   );

@@ -34,12 +34,16 @@ const attendanceService = {
    * @param {string} schoolId - School ID
    * @returns {Promise<Array>} Array of attendance records
    */
-  markBulkAttendance: async (attendanceRecords, teacherCode, date, schoolId) => {
+  markBulkAttendance: async (records, teacher_code, date, school_id, class_id) => {
     try {
-      const response = await apiClient.post(
-        `/attendance/mark/bulk?teacher_code=${teacherCode}&date=${date}&school_id=${schoolId}`,
-        attendanceRecords
-      );
+      const response = await apiClient.post('/attendance/mark/bulk', {
+        records,
+        date,
+        class_id,
+        school_id, // Added school_id to request
+        teacher_code, // Added teacher_code to request
+        local_updated_at: new Date().toISOString()
+      });
       return response.data;
     } catch (error) {
       console.error('Error marking bulk attendance:', error);

@@ -16,7 +16,10 @@ import {
   LogOut,
   User,
   Menu,
-  X
+  X,
+  School,
+  Database,
+  Lock
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -25,7 +28,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { MOCK_DASHBOARD_STATS, MOCK_RECENT_ACTIVITIES } from '../data/mockData';
 import StudentManagement from '../components/headteacher/StudentManagement';
 import TeacherManagement from '../components/headteacher/TeacherManagement';
+import SchoolManagement from '../components/headteacher/SchoolManagement';
+import ClassManagement from '../components/headteacher/ClassManagement';
 import AttendanceReports from '../components/headteacher/AttendanceReports';
+import BackupManagement from '../components/headteacher/BackupManagement';
+import PlanManagement from '../components/headteacher/PlanManagement';
 import GamificationHub from '../components/GamificationHub';
 import ProfilePage from '../components/ProfilePage';
 import { useAuthStore } from '../store/authStore';
@@ -48,10 +55,14 @@ const HeadteacherDashboard = () => {
 
   const navigationItems = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
+    { id: 'schools', label: 'Schools', icon: School },
+    { id: 'classes', label: 'Classes', icon: BookOpen },
     { id: 'students', label: 'Students', icon: Users },
     { id: 'teachers', label: 'Teachers', icon: GraduationCap },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
     { id: 'achievements', label: 'Achievements', icon: Award },
+    { id: 'backup', label: 'Backup', icon: Database },
+    { id: 'plan', label: 'Plan Management', icon: Lock },
     { id: 'profile', label: 'Profile', icon: User },
     { id: 'calendar', label: 'Calendar', icon: Calendar },
     { id: 'settings', label: 'Settings', icon: Settings }
@@ -59,6 +70,10 @@ const HeadteacherDashboard = () => {
 
   const renderContent = () => {
     switch (activeView) {
+      case 'schools':
+        return <SchoolManagement />;
+      case 'classes':
+        return <ClassManagement />;
       case 'students':
         return <StudentManagement />;
       case 'teachers':
@@ -67,6 +82,10 @@ const HeadteacherDashboard = () => {
         return <AttendanceReports />;
       case 'achievements':
         return <GamificationHub />;
+      case 'backup':
+        return <BackupManagement />;
+      case 'plan':
+        return <PlanManagement />;
       case 'profile':
         return <ProfilePage />;
       case 'dashboard':
@@ -183,6 +202,14 @@ const HeadteacherDashboard = () => {
             >
               <BarChart3 className="h-4 w-4 mr-2" />
               Generate Report
+            </Button>
+            <Button 
+              className="w-full justify-start" 
+              variant="outline"
+              onClick={() => setActiveView('plan')}
+            >
+              <Lock className="h-4 w-4 mr-2" />
+              Manage Plan
             </Button>
             <Button className="w-full justify-start" variant="outline">
               <Calendar className="h-4 w-4 mr-2" />
@@ -480,8 +507,8 @@ const HeadteacherDashboard = () => {
               </div>
 
               {/* Mobile Search */}
-              <div className="mt-4 md:hidden">
-                <div className="relative">
+              <div className="mt-4 md:hidden flex items-center space-x-4">
+                <div className="relative flex-1">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
                   <input
                     type="text"
@@ -489,6 +516,10 @@ const HeadteacherDashboard = () => {
                     className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                 </div>
+                <Button onClick={() => setActiveView('plan')} size="sm" variant="outline" className="flex items-center">
+                  <Lock className="h-4 w-4 mr-2" />
+                  Plan
+                </Button>
               </div>
             </div>
           </div>

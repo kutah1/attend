@@ -22,6 +22,14 @@ export const markAttendance = async (req, res) => {
         error: 'Status must be one of: present, absent, late' 
       });
     }
+
+    // Check if school has exceeded attendance records limit
+    const hasExceededLimit = await UsageCounterService.hasExceededLimit(school_id, 'attendance_records_marked');
+    if (hasExceededLimit) {
+      return res.status(403).json({ 
+        error: 'Monthly attendance records limit exceeded. Please upgrade your plan.' 
+      });
+    }
     
         // Verify student exists
         const student = await Student.findByCode(student_code);
@@ -77,12 +85,9 @@ export const markAttendance = async (req, res) => {
 
 export const markBulkAttendance = async (req, res) => {
   try {
-    const records = req.body;
+    const { records, date, class_id, local_updated_at } = req.body;
     const teacher_code = req.user.teacher_code; // Get from auth token
     const school_id = req.user.school_id;     // Get from auth token
-    const date = req.query.date || new Date().toISOString().split('T')[0]; // Default to today
-    const class_id = req.query.class_id;
-    const local_updated_at = req.query.local_updated_at || new Date().toISOString();
 
     // Validate input
     if (!Array.isArray(records) || records.length === 0) {
@@ -100,6 +105,15 @@ export const markBulkAttendance = async (req, res) => {
     
     if (!teacher.approved) {
       return res.status(403).json({ error: 'Teacher is not approved' });
+    }
+
+    // Check if school has exceeded attendance records limit
+    // We check against the total number of records to be marked
+    const hasExceededLimit = await UsageCounterService.hasExceededLimit(school_id, 'attendance_records_marked');
+    if (hasExceededLimit) {
+      return res.status(403).json({ 
+        error: 'Monthly attendance records limit exceeded. Please upgrade your plan.' 
+      });
     }
     
         // Validate each record and ensure student belongs to the school

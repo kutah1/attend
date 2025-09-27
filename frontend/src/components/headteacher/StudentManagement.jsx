@@ -1,1016 +1,371 @@
-import React, { useState } from 'react';
-import { 
-  Users, 
-  Plus, 
-  Search, 
-  Filter,
-  Edit3,
-  Trash2,
-  Mail,
-  Phone,
-  MapPin,
-  Calendar,
-  GraduationCap,
-  TrendingUp,
-  Eye,
-  X,
-  Check,
-  AlertCircle,
-  Settings
-} from 'lucide-react';
+
+import React, { useState, useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { Users, Plus, Search, Filter, Edit3, Trash2, Mail, Phone, MapPin, Calendar, GraduationCap, TrendingUp, Eye, X, Check, AlertCircle, Settings } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../ui/dialog';
-import { MOCK_STUDENTS } from '../../data/mockData';
+import studentService from '../../services/studentService';
+import classService from '../../services/classService';
+import { useAuthStore } from '../../store/authStore';
 import { toast } from 'sonner';
 
-// Add Student Form Component
-const AddStudentForm = ({ onClose, onSubmit }) => {
-  const [formData, setFormData] = useState({
-    name: '',
-    studentId: '',
-    className: '',
-    classId: '',
-    parentName: '',
-    parentPhone: '',
-    parentEmail: '',
-    address: '',
-    dateOfBirth: '',
-    enrollmentDate: '',
-    isActive: true,
-    attendanceRate: 95,
-    avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=default'
-  });
+const AddStudentForm = ({ onClose, onSubmit, classes, isSubmitting }) => {
+  const { register, handleSubmit, reset, setError, formState: { errors } } = useForm();
+  const [formError, setFormError] = useState(null);
 
-  const [errors, setErrors] = useState({});
-
-  const validateForm = () => {
-    const newErrors = {};
-    
-    if (!formData.name.trim()) newErrors.name = 'Name is required';
-    if (!formData.studentId.trim()) newErrors.studentId = 'Student ID is required';
-    if (!formData.className.trim()) newErrors.className = 'Class is required';
-    if (!formData.parentName.trim()) newErrors.parentName = 'Parent name is required';
-    if (!formData.parentPhone.trim()) newErrors.parentPhone = 'Parent phone is required';
-    if (!formData.dateOfBirth) newErrors.dateOfBirth = 'Date of birth is required';
-    if (!formData.enrollmentDate) newErrors.enrollmentDate = 'Enrollment date is required';
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (validateForm()) {
-      onSubmit(formData);
-      onClose();
-    }
-  };
-
-  const handleChange = (field, value) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
-    if (errors[field]) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
+  const handleFormSubmit = async (data) => {
+    setFormError(null);
+    try {
+      await onSubmit(data);
+      reset();
+    } catch (error) {
+      // Handle API errors and map them to form fields
+      if (error.response?.data?.field) {
+        setError(error.response.data.field, { 
+          type: 'manual', 
+          message: error.response.data.error 
+        });
+      } else {
+        setFormError(error.response?.data?.error || 'Failed to add student. Please try again.');
+      }
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4">
+      {formError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-red-600 text-sm mb-4 flex items-center">
+          <AlertCircle className="h-4 w-4 mr-2" />
+          {formError}
+        </div>
+      )}
+      
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Student Name *
+            First Name <span className="text-red-500">*</span>
           </label>
-          <Input
-            value={formData.name}
-            onChange={(e) => handleChange('name', e.target.value)}
-            placeholder="Enter student name"
-            className={errors.name ? 'border-red-500' : ''}
+          <Input 
+            {...register('first_name', { 
+              required: 'First name is required',
+              minLength: { value: 2, message: 'First name must be at least 2 characters' }
+            })} 
+            placeholder="Enter first name"
+            className={errors.first_name ? "border-red-500 focus:ring-red-500" : ""} 
+            disabled={isSubmitting}
           />
-          {errors.name && <p className="text-red-500 text-xs mt-1">{errors.name}</p>}
+          {errors.first_name && (
+            <p className="text-red-500 text-xs mt-1 flex items-center">
+              <AlertCircle className="h-3 w-3 mr-1" />
+              {errors.first_name.message}
+            </p>
+          )}
         </div>
-
+        
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Student ID *
+            Last Name <span className="text-red-500">*</span>
           </label>
-          <Input
-            value={formData.studentId}
-            onChange={(e) => handleChange('studentId', e.target.value)}
-            placeholder="Enter student ID"
-            className={errors.studentId ? 'border-red-500' : ''}
+          <Input 
+            {...register('last_name', { 
+              required: 'Last name is required',
+              minLength: { value: 2, message: 'Last name must be at least 2 characters' }
+            })} 
+            placeholder="Enter last name"
+            className={errors.last_name ? "border-red-500 focus:ring-red-500" : ""}
+            disabled={isSubmitting}
           />
-          {errors.studentId && <p className="text-red-500 text-xs mt-1">{errors.studentId}</p>}
+          {errors.last_name && (
+            <p className="text-red-500 text-xs mt-1 flex items-center">
+              <AlertCircle className="h-3 w-3 mr-1" />
+              {errors.last_name.message}
+            </p>
+          )}
         </div>
-
-        <div>
+        
+        <div className="md:col-span-2">
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Class *
+            Class <span className="text-red-500">*</span>
           </label>
-          <select
-            value={formData.className}
-            onChange={(e) => {
-              handleChange('className', e.target.value);
-              handleChange('classId', e.target.value.toLowerCase().replace(' ', '-'));
-            }}
-            className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${errors.className ? 'border-red-500' : 'border-gray-300'}`}
+          <select 
+            {...register('class_id', { required: 'Class is required' })} 
+            className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+              errors.class_id ? "border-red-500 focus:ring-red-500" : "border-gray-300"
+            }`}
+            disabled={isSubmitting}
           >
             <option value="">Select Class</option>
-            <option value="Class 5A">Class 5A</option>
-            <option value="Class 5B">Class 5B</option>
-            <option value="Class 6A">Class 6A</option>
-            <option value="Class 6B">Class 6B</option>
+            {classes.map(c => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
           </select>
-          {errors.className && <p className="text-red-500 text-xs mt-1">{errors.className}</p>}
+          {errors.class_id && (
+            <p className="text-red-500 text-xs mt-1 flex items-center">
+              <AlertCircle className="h-3 w-3 mr-1" />
+              {errors.class_id.message}
+            </p>
+          )}
         </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Parent Name *
-          </label>
-          <Input
-            value={formData.parentName}
-            onChange={(e) => handleChange('parentName', e.target.value)}
-            placeholder="Enter parent name"
-            className={errors.parentName ? 'border-red-500' : ''}
-          />
-          {errors.parentName && <p className="text-red-500 text-xs mt-1">{errors.parentName}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Parent Phone *
-          </label>
-          <Input
-            value={formData.parentPhone}
-            onChange={(e) => handleChange('parentPhone', e.target.value)}
-            placeholder="Enter parent phone"
-            className={errors.parentPhone ? 'border-red-500' : ''}
-          />
-          {errors.parentPhone && <p className="text-red-500 text-xs mt-1">{errors.parentPhone}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Parent Email
-          </label>
-          <Input
-            type="email"
-            value={formData.parentEmail}
-            onChange={(e) => handleChange('parentEmail', e.target.value)}
-            placeholder="Enter parent email"
-          />
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Date of Birth *
-          </label>
-          <Input
-            type="date"
-            value={formData.dateOfBirth}
-            onChange={(e) => handleChange('dateOfBirth', e.target.value)}
-            className={errors.dateOfBirth ? 'border-red-500' : ''}
-          />
-          {errors.dateOfBirth && <p className="text-red-500 text-xs mt-1">{errors.dateOfBirth}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Enrollment Date *
-          </label>
-          <Input
-            type="date"
-            value={formData.enrollmentDate}
-            onChange={(e) => handleChange('enrollmentDate', e.target.value)}
-            className={errors.enrollmentDate ? 'border-red-500' : ''}
-          />
-          {errors.enrollmentDate && <p className="text-red-500 text-xs mt-1">{errors.enrollmentDate}</p>}
-        </div>
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Address
-        </label>
-        <textarea
-          value={formData.address}
-          onChange={(e) => handleChange('address', e.target.value)}
-          placeholder="Enter student address"
-          rows={3}
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-        />
-      </div>
-
-      <div className="flex items-center space-x-2">
-        <input
-          type="checkbox"
-          id="isActive"
-          checked={formData.isActive}
-          onChange={(e) => handleChange('isActive', e.target.checked)}
-          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-        />
-        <label htmlFor="isActive" className="text-sm font-medium text-gray-700">
-          Active Student
-        </label>
-      </div>
-
-      <div className="flex justify-end space-x-3 pt-4">
-        <Button type="button" variant="outline" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button type="submit">
-          <Plus className="h-4 w-4 mr-2" />
-          Add Student
-        </Button>
-      </div>
-    </form>
-  );
-};
-
-// Edit Student Form Component
-const EditStudentForm = ({ student, onClose, onSubmit }) => {
-  const [formData, setFormData] = useState({
-    ...student,
-    dateOfBirth: student.dateOfBirth || '',
-    enrollmentDate: student.enrollmentDate || '',
-    address: student.address || '',
-    parentEmail: student.parentEmail || ''
-  });
-
-  const [errors, setErrors] = useState({});
-
-  const validateForm = () => {
-    const newErrors = {};
-    
-    if (!formData.name.trim()) newErrors.name = 'Name is required';
-    if (!formData.studentId.trim()) newErrors.studentId = 'Student ID is required';
-    if (!formData.className.trim()) newErrors.className = 'Class is required';
-    if (!formData.parentName.trim()) newErrors.parentName = 'Parent name is required';
-    if (!formData.parentPhone.trim()) newErrors.parentPhone = 'Parent phone is required';
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (validateForm()) {
-      onSubmit(formData);
-    }
-  };
-
-  const handleChange = (field, value) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
-    if (errors[field]) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
-    }
-  };
-
-  return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Student Name *
-          </label>
-          <Input
-            value={formData.name}
-            onChange={(e) => handleChange('name', e.target.value)}
-            placeholder="Enter student name"
-            className={errors.name ? 'border-red-500' : ''}
-          />
-          {errors.name && <p className="text-red-500 text-xs mt-1">{errors.name}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Student ID *
-          </label>
-          <Input
-            value={formData.studentId}
-            onChange={(e) => handleChange('studentId', e.target.value)}
-            placeholder="Enter student ID"
-            className={errors.studentId ? 'border-red-500' : ''}
-          />
-          {errors.studentId && <p className="text-red-500 text-xs mt-1">{errors.studentId}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Class *
-          </label>
-          <select
-            value={formData.className}
-            onChange={(e) => {
-              handleChange('className', e.target.value);
-              handleChange('classId', e.target.value.toLowerCase().replace(' ', '-'));
-            }}
-            className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${errors.className ? 'border-red-500' : 'border-gray-300'}`}
-          >
-            <option value="">Select Class</option>
-            <option value="Class 5A">Class 5A</option>
-            <option value="Class 5B">Class 5B</option>
-            <option value="Class 6A">Class 6A</option>
-            <option value="Class 6B">Class 6B</option>
-          </select>
-          {errors.className && <p className="text-red-500 text-xs mt-1">{errors.className}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Parent Name *
-          </label>
-          <Input
-            value={formData.parentName}
-            onChange={(e) => handleChange('parentName', e.target.value)}
-            placeholder="Enter parent name"
-            className={errors.parentName ? 'border-red-500' : ''}
-          />
-          {errors.parentName && <p className="text-red-500 text-xs mt-1">{errors.parentName}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Parent Phone *
-          </label>
-          <Input
-            value={formData.parentPhone}
-            onChange={(e) => handleChange('parentPhone', e.target.value)}
-            placeholder="Enter parent phone"
-            className={errors.parentPhone ? 'border-red-500' : ''}
-          />
-          {errors.parentPhone && <p className="text-red-500 text-xs mt-1">{errors.parentPhone}</p>}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Parent Email
-          </label>
-          <Input
-            type="email"
-            value={formData.parentEmail}
-            onChange={(e) => handleChange('parentEmail', e.target.value)}
-            placeholder="Enter parent email"
-          />
-        </div>
-
-        <div>
+        
+        <div className="md:col-span-2">
           <label className="block text-sm font-medium text-gray-700 mb-1">
             Date of Birth
           </label>
-          <Input
-            type="date"
-            value={formData.dateOfBirth}
-            onChange={(e) => handleChange('dateOfBirth', e.target.value)}
+          <Input 
+            type="date" 
+            {...register('date_of_birth')} 
+            className={errors.date_of_birth ? "border-red-500 focus:ring-red-500" : ""}
+            disabled={isSubmitting}
           />
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Enrollment Date
-          </label>
-          <Input
-            type="date"
-            value={formData.enrollmentDate}
-            onChange={(e) => handleChange('enrollmentDate', e.target.value)}
-          />
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Attendance Rate
-          </label>
-          <Input
-            type="number"
-            min="0"
-            max="100"
-            value={formData.attendanceRate}
-            onChange={(e) => handleChange('attendanceRate', parseInt(e.target.value) || 0)}
-            placeholder="Enter attendance rate"
-          />
+          {errors.date_of_birth && (
+            <p className="text-red-500 text-xs mt-1 flex items-center">
+              <AlertCircle className="h-3 w-3 mr-1" />
+              {errors.date_of_birth.message}
+            </p>
+          )}
+          <p className="text-xs text-gray-500 mt-1">Optional</p>
         </div>
       </div>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Address
-        </label>
-        <textarea
-          value={formData.address}
-          onChange={(e) => handleChange('address', e.target.value)}
-          placeholder="Enter student address"
-          rows={3}
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-        />
-      </div>
-
-      <div className="flex items-center space-x-2">
-        <input
-          type="checkbox"
-          id="isActiveEdit"
-          checked={formData.isActive}
-          onChange={(e) => handleChange('isActive', e.target.checked)}
-          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-        />
-        <label htmlFor="isActiveEdit" className="text-sm font-medium text-gray-700">
-          Active Student
-        </label>
-      </div>
-
+      
       <div className="flex justify-end space-x-3 pt-4">
-        <Button type="button" variant="outline" onClick={onClose}>
+        <Button 
+          type="button" 
+          variant="outline" 
+          onClick={onClose}
+          disabled={isSubmitting}
+        >
           Cancel
         </Button>
-        <Button type="submit">
-          <Check className="h-4 w-4 mr-2" />
-          Update Student
+        <Button 
+          type="submit"
+          disabled={isSubmitting}
+        >
+          {isSubmitting ? (
+            <>
+              <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              Adding...
+            </>
+          ) : (
+            <>
+              <Plus className="h-4 w-4 mr-2" />
+              Add Student
+            </>
+          )}
         </Button>
       </div>
     </form>
-  );
-};
-
-// Utility function for badge variant based on attendance rate
-const getAttendanceBadgeVariant = (rate) => {
-  if (rate >= 95) return 'success';
-  if (rate >= 90) return 'warning';
-  return 'destructive';
-};
-
-// Student Details Modal Component
-const StudentDetailsModal = ({ student }) => {
-  if (!student) return null;
-
-  return (
-    <div className="space-y-6">
-      <DialogHeader>
-        <DialogTitle className="flex items-center space-x-3">
-          <img
-            src={student.avatar}
-            alt={student.name}
-            className="h-12 w-12 rounded-full object-cover"
-          />
-          <div>
-            <h2 className="text-xl font-bold">{student.name}</h2>
-            <p className="text-gray-600">{student.studentId}</p>
-          </div>
-        </DialogTitle>
-      </DialogHeader>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="space-y-4">
-          <h3 className="font-semibold text-gray-900 border-b pb-2">Student Information</h3>
-          
-          <div className="space-y-3">
-            <div className="flex items-center space-x-2">
-              <GraduationCap className="h-4 w-4 text-gray-500" />
-              <span className="text-sm text-gray-600">Class:</span>
-              <Badge variant="secondary">{student.className}</Badge>
-            </div>
-            
-            <div className="flex items-center space-x-2">
-              <TrendingUp className="h-4 w-4 text-gray-500" />
-              <span className="text-sm text-gray-600">Attendance Rate:</span>
-              <Badge variant={getAttendanceBadgeVariant(student.attendanceRate)}>
-                {student.attendanceRate}%
-              </Badge>
-            </div>
-            
-            <div className="flex items-center space-x-2">
-              <Calendar className="h-4 w-4 text-gray-500" />
-              <span className="text-sm text-gray-600">Status:</span>
-              <Badge variant={student.isActive ? "success" : "destructive"}>
-                {student.isActive ? "Active" : "Inactive"}
-              </Badge>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          <h3 className="font-semibold text-gray-900 border-b pb-2">Parent Contact</h3>
-          
-          <div className="space-y-3">
-            <div className="flex items-center space-x-2">
-              <Users className="h-4 w-4 text-gray-500" />
-              <span className="text-sm text-gray-600">Parent:</span>
-              <span className="text-sm font-medium">{student.parentName}</span>
-            </div>
-            
-            <div className="flex items-center space-x-2">
-              <Phone className="h-4 w-4 text-gray-500" />
-              <span className="text-sm text-gray-600">Phone:</span>
-              <span className="text-sm font-medium">{student.parentPhone}</span>
-            </div>
-            
-            {student.parentEmail && (
-              <div className="flex items-center space-x-2">
-                <Mail className="h-4 w-4 text-gray-500" />
-                <span className="text-sm text-gray-600">Email:</span>
-                <span className="text-sm font-medium">{student.parentEmail}</span>
-              </div>
-            )}
-            
-            {student.address && (
-              <div className="flex items-start space-x-2">
-                <MapPin className="h-4 w-4 text-gray-500 mt-0.5" />
-                <span className="text-sm text-gray-600">Address:</span>
-                <span className="text-sm font-medium">{student.address}</span>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Recent Activity */}
-      <div className="space-y-4">
-        <h3 className="font-semibold text-gray-900 border-b pb-2">Recent Activity</h3>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between p-3 bg-green-50 rounded-lg">
-            <span className="text-sm text-green-700">Present today</span>
-            <span className="text-xs text-green-600">9:00 AM</span>
-          </div>
-          <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm text-gray-700">Assignment submitted</span>
-            <span className="text-xs text-gray-600">Yesterday</span>
-          </div>
-          <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg">
-            <span className="text-sm text-blue-700">Parent meeting scheduled</span>
-            <span className="text-xs text-blue-600">Tomorrow</span>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 };
 
 const StudentManagement = () => {
-  const [students, setStudents] = useState(MOCK_STUDENTS);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedClass, setSelectedClass] = useState('all');
-  const [selectedStudent, setSelectedStudent] = useState(null);
+  const [students, setStudents] = useState([]);
+  const [classes, setClasses] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
   const [isAddingStudent, setIsAddingStudent] = useState(false);
-  const [isEditingStudent, setIsEditingStudent] = useState(false);
-  const [editingStudent, setEditingStudent] = useState(null);
-  const [showFilters, setShowFilters] = useState(false);
-  const [filters, setFilters] = useState({
-    status: 'all',
-    attendanceRange: 'all',
-    enrollmentDate: 'all'
-  });
+  const [selectedClass, setSelectedClass] = useState('');
+  const { user } = useAuthStore();
 
-  const filteredStudents = students.filter(student => {
-    const matchesSearch = student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         student.studentId.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesClass = selectedClass === 'all' || student.classId === selectedClass;
-    const matchesStatus = filters.status === 'all' || 
-                         (filters.status === 'active' && student.isActive) ||
-                         (filters.status === 'inactive' && !student.isActive);
-    const matchesAttendance = filters.attendanceRange === 'all' ||
-                             (filters.attendanceRange === 'excellent' && student.attendanceRate >= 95) ||
-                             (filters.attendanceRange === 'good' && student.attendanceRate >= 90 && student.attendanceRate < 95) ||
-                             (filters.attendanceRange === 'poor' && student.attendanceRate < 90);
-    
-    return matchesSearch && matchesClass && matchesStatus && matchesAttendance;
-  });
+  useEffect(() => {
+    if (user?.school_id) {
+      fetchClasses();
+    }
+  }, [user]);
 
-  const handleDeleteStudent = (studentId) => {
-    setStudents(students.filter(s => s.id !== studentId));
-    toast.success('Student removed successfully');
+  useEffect(() => {
+    if (selectedClass) {
+      fetchStudents();
+    }
+  }, [selectedClass]);
+
+  const fetchClasses = async () => {
+    setIsLoading(true);
+    try {
+      const classesData = await classService.getClassesBySchool(user.school_id);
+      setClasses(classesData);
+      if (classesData.length > 0) {
+        setSelectedClass(classesData[0].id);
+      }
+    } catch (error) {
+      toast.error('Failed to fetch classes.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleEditStudent = (student) => {
-    setEditingStudent(student);
-    setIsEditingStudent(true);
+  const fetchStudents = async () => {
+    setIsLoading(true);
+    try {
+      const studentsData = await studentService.getStudentsByClass(selectedClass);
+      setStudents(studentsData);
+    } catch (error) {
+      toast.error('Failed to fetch students.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleUpdateStudent = (updatedStudent) => {
-    setStudents(students.map(s => s.id === updatedStudent.id ? updatedStudent : s));
-    toast.success('Student updated successfully');
-    setIsEditingStudent(false);
-    setEditingStudent(null);
-  };
-
-  const handleAddStudent = (newStudent) => {
-    const studentWithId = { ...newStudent, id: Date.now().toString() };
-    setStudents([...students, studentWithId]);
-    toast.success('Student added successfully');
-    setIsAddingStudent(false);
-  };
-
-  const getAttendanceStatusColor = (rate) => {
-    if (rate >= 95) return 'text-green-600';
-    if (rate >= 90) return 'text-yellow-600';
-    return 'text-red-600';
-  };
-
-  const getAttendanceBadgeVariant = (rate) => {
-    if (rate >= 95) return 'success';
-    if (rate >= 90) return 'warning';
-    return 'destructive';
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  
+  const handleAddStudent = async (data) => {
+    setIsSubmitting(true);
+    try {
+      await studentService.addStudent({ 
+        ...data, 
+        school_id: user.school_id 
+      });
+      
+      toast.success('Student added successfully!');
+      fetchStudents();
+      setIsAddingStudent(false);
+      return true;
+    } catch (error) {
+      console.error('Error adding student:', error);
+      const errorMessage = error.response?.data?.error || 'Failed to add student.';
+      
+      if (!error.response?.data?.field) {
+        // Only show toast if it's not a field-specific error (which is shown in the form)
+        toast.error(errorMessage);
+      }
+      
+      throw error; // Re-throw to be handled by the form
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
-    <div className="space-y-4 md:space-y-6 p-2 md:p-0">
-      {/* Header - Responsive */}
-      <div className="flex flex-col space-y-4 md:flex-row md:items-center md:justify-between md:space-y-0">
-        <div>
-          <h1 className="text-xl md:text-2xl font-bold text-gray-900 flex items-center">
-            <Users className="h-6 w-6 md:h-8 md:w-8 text-blue-600 mr-2 md:mr-3" />
-            Student Management
-          </h1>
-          <p className="text-sm md:text-base text-gray-600 mt-1">Manage student information and enrollment</p>
-        </div>
-        
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Student Management</h1>
         <Dialog open={isAddingStudent} onOpenChange={setIsAddingStudent}>
           <DialogTrigger asChild>
-            <Button className="animate-bounce-in w-full md:w-auto">
-              <Plus className="h-4 w-4 mr-2" />
-              Add Student
-            </Button>
+            <Button><Plus className="h-4 w-4 mr-2" />Add Student</Button>
           </DialogTrigger>
-          <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Add New Student</DialogTitle>
-            </DialogHeader>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Add New Student</DialogTitle></DialogHeader>
             <AddStudentForm 
               onClose={() => setIsAddingStudent(false)} 
-              onSubmit={handleAddStudent}
+              onSubmit={handleAddStudent} 
+              classes={classes} 
+              isSubmitting={isSubmitting}
             />
           </DialogContent>
         </Dialog>
       </div>
 
-      {/* Stats Cards - Responsive Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6">
-        <Card className="animate-fade-in">
-          <CardContent className="p-4 md:p-6">
-            <div className="flex items-center">
-              <div className="p-2 md:p-3 bg-blue-100 rounded-lg">
-                <Users className="h-4 w-4 md:h-6 md:w-6 text-blue-600" />
-              </div>
-              <div className="ml-3 md:ml-4">
-                <p className="text-xs md:text-sm font-medium text-gray-600">Total Students</p>
-                <p className="text-lg md:text-2xl font-bold text-gray-900">{students.length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="animate-fade-in" style={{ animationDelay: '0.1s' }}>
-          <CardContent className="p-4 md:p-6">
-            <div className="flex items-center">
-              <div className="p-2 md:p-3 bg-green-100 rounded-lg">
-                <TrendingUp className="h-4 w-4 md:h-6 md:w-6 text-green-600" />
-              </div>
-              <div className="ml-3 md:ml-4">
-                <p className="text-xs md:text-sm font-medium text-gray-600">Avg Attendance</p>
-                <p className="text-lg md:text-2xl font-bold text-gray-900">94.2%</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="animate-fade-in" style={{ animationDelay: '0.2s' }}>
-          <CardContent className="p-4 md:p-6">
-            <div className="flex items-center">
-              <div className="p-2 md:p-3 bg-purple-100 rounded-lg">
-                <GraduationCap className="h-4 w-4 md:h-6 md:w-6 text-purple-600" />
-              </div>
-              <div className="ml-3 md:ml-4">
-                <p className="text-xs md:text-sm font-medium text-gray-600">Active Students</p>
-                <p className="text-lg md:text-2xl font-bold text-gray-900">{students.filter(s => s.isActive).length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="animate-fade-in" style={{ animationDelay: '0.3s' }}>
-          <CardContent className="p-4 md:p-6">
-            <div className="flex items-center">
-              <div className="p-2 md:p-3 bg-orange-100 rounded-lg">
-                <Calendar className="h-4 w-4 md:h-6 md:w-6 text-orange-600" />
-              </div>
-              <div className="ml-3 md:ml-4">
-                <p className="text-xs md:text-sm font-medium text-gray-600">New This Term</p>
-                <p className="text-lg md:text-2xl font-bold text-gray-900">12</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      <div className="flex items-center space-x-4">
+        <label htmlFor="classSelect" className="block text-sm font-medium text-gray-700">Select Class:</label>
+        <select
+          id="classSelect"
+          value={selectedClass}
+          onChange={(e) => setSelectedClass(e.target.value)}
+          className="block w-full max-w-xs px-3 py-2 mt-1 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+        >
+          {classes.map(c => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
       </div>
 
-      {/* Filters and Search - Responsive */}
       <Card>
-        <CardContent className="p-4 md:p-6">
-          <div className="space-y-4">
-            {/* Basic Filters */}
-            <div className="flex flex-col space-y-3 md:space-y-0 md:flex-row md:space-x-4">
-              <div className="flex-1">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input
-                    placeholder="Search students by name or ID..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="pl-10"
-                  />
-                </div>
-              </div>
-              
-              <div className="flex flex-col space-y-2 md:space-y-0 md:flex-row md:space-x-2">
-                <select
-                  value={selectedClass}
-                  onChange={(e) => setSelectedClass(e.target.value)}
-                  className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-                >
-                  <option value="all">All Classes</option>
-                  <option value="class-5a">Class 5A</option>
-                  <option value="class-5b">Class 5B</option>
-                  <option value="class-6a">Class 6A</option>
-                </select>
-                
-                <Button 
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowFilters(!showFilters)}
-                  className="w-full md:w-auto"
-                >
-                  <Filter className="h-4 w-4 mr-2" />
-                  More Filters
+        <CardHeader>
+          <CardTitle>Students</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="flex flex-col justify-center items-center h-32">
+              <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary"></div>
+              <p className="mt-3 text-sm text-gray-600">Loading students...</p>
+            </div>
+          ) : students.length === 0 ? (
+            <div className="text-center py-12 px-4">
+              <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+              </svg>
+              <h3 className="mt-2 text-sm font-medium text-gray-900">No students</h3>
+              <p className="mt-1 text-sm text-gray-500">
+                Get started by adding a new student to this class.
+              </p>
+              <div className="mt-6">
+                <Button onClick={() => setIsAddingStudent(true)} className="inline-flex items-center">
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add Student
                 </Button>
               </div>
             </div>
-
-            {/* Advanced Filters */}
-            {showFilters && (
-              <div className="border-t pt-4 space-y-3 md:space-y-0 md:grid md:grid-cols-3 md:gap-4 animate-fade-in">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-                  <select
-                    value={filters.status}
-                    onChange={(e) => setFilters({...filters, status: e.target.value})}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm"
-                  >
-                    <option value="all">All Students</option>
-                    <option value="active">Active Only</option>
-                    <option value="inactive">Inactive Only</option>
-                  </select>
-                </div>
-                
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Attendance Range</label>
-                  <select
-                    value={filters.attendanceRange}
-                    onChange={(e) => setFilters({...filters, attendanceRange: e.target.value})}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm"
-                  >
-                    <option value="all">All Ranges</option>
-                    <option value="excellent">Excellent (95%+)</option>
-                    <option value="good">Good (90-94%)</option>
-                    <option value="poor">Needs Attention (&lt;90%)</option>
-                  </select>
-                </div>
-                
-                <div className="flex items-end">
-                  <Button 
-                    variant="outline" 
-                    size="sm"
-                    onClick={() => setFilters({status: 'all', attendanceRange: 'all', enrollmentDate: 'all'})}
-                    className="w-full"
-                  >
-                    <X className="h-4 w-4 mr-2" />
-                    Clear Filters
-                  </Button>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className="bg-gray-50 border-b border-gray-200">
+                    <th className="p-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
+                    <th className="p-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Student Code</th>
+                    <th className="p-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Class</th>
+                    <th className="p-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 bg-white">
+                  {students.map((student) => (
+                    <tr key={student.id} className="hover:bg-gray-50 transition-colors">
+                      <td className="p-4 whitespace-nowrap">
+                        <div className="flex items-center">
+                          <div className="h-10 w-10 rounded-full bg-gradient-to-br from-blue-500/70 to-purple-500/70 flex items-center justify-center text-white font-medium shadow-sm">
+                            {student.first_name?.charAt(0).toUpperCase() || 'S'}
+                          </div>
+                          <div className="ml-3">
+                            <div className="font-medium text-gray-900">{student.first_name} {student.last_name}</div>
+                            {student.date_of_birth && (
+                              <div className="text-xs text-gray-500 flex items-center">
+                                <Calendar className="h-3 w-3 mr-1" />
+                                {new Date(student.date_of_birth).toLocaleDateString()}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <span className="font-mono text-sm text-gray-700">{student.student_code}</span>
+                      </td>
+                      <td className="p-4">
+                        {classes.find(c => c.id === student.class_id)?.name || '-'}
+                      </td>
+                      <td className="p-4">
+                        <div className="flex space-x-2">
+                          <Button variant="ghost" size="sm" className="text-blue-600 hover:text-blue-700 hover:bg-blue-50">
+                            <Edit3 className="h-4 w-4" />
+                          </Button>
+                          <Button 
+                            variant="ghost" 
+                            size="sm" 
+                            className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              
+              {/* Student Count */}
+              <div className="py-4 px-4 flex items-center justify-between border-t border-gray-200">
+                <div className="text-sm text-gray-700">
+                  Showing <span className="font-medium">{students.length}</span> {students.length === 1 ? 'student' : 'students'}
                 </div>
               </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Students Table - Responsive */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <span>Students ({filteredStudents.length})</span>
-            {filteredStudents.length !== students.length && (
-              <Badge variant="secondary" className="text-xs">
-                Filtered
-              </Badge>
-            )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {/* Mobile Card View */}
-          <div className="block md:hidden space-y-4">
-            {filteredStudents.map((student, index) => (
-              <Card key={student.id} className="animate-fade-in" style={{ animationDelay: `${index * 0.05}s` }}>
-                <CardContent className="p-4">
-                  <div className="flex items-start space-x-3">
-                    <img
-                      src={student.avatar}
-                      alt={student.name}
-                      className="h-12 w-12 rounded-full object-cover"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-2">
-                        <h3 className="font-medium text-gray-900 truncate">{student.name}</h3>
-                        <Badge variant={student.isActive ? "success" : "destructive"} className="text-xs">
-                          {student.isActive ? "Active" : "Inactive"}
-                        </Badge>
-                      </div>
-                      
-                      <div className="space-y-1 text-sm text-gray-600">
-                        <p><span className="font-medium">ID:</span> {student.studentId}</p>
-                        <p><span className="font-medium">Class:</span> {student.className}</p>
-                        <p><span className="font-medium">Parent:</span> {student.parentName}</p>
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium">Attendance:</span>
-                          <Badge variant={getAttendanceBadgeVariant(student.attendanceRate)}>
-                            {student.attendanceRate}%
-                          </Badge>
-                        </div>
-                      </div>
-                      
-                      <div className="flex items-center space-x-2 mt-3">
-                        <Dialog>
-                          <DialogTrigger asChild>
-                            <Button 
-                              variant="ghost" 
-                              size="sm"
-                              onClick={() => setSelectedStudent(student)}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] overflow-y-auto">
-                            <StudentDetailsModal student={selectedStudent} />
-                          </DialogContent>
-                        </Dialog>
-                        
-                        <Button 
-                          variant="ghost" 
-                          size="sm"
-                          onClick={() => handleEditStudent(student)}
-                        >
-                          <Edit3 className="h-4 w-4" />
-                        </Button>
-                        
-                        <Button 
-                          variant="ghost" 
-                          size="sm"
-                          onClick={() => handleDeleteStudent(student.id)}
-                          className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-
-          {/* Desktop Table View */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-gray-200">
-                  <th className="text-left py-3 px-4 font-medium text-gray-600">Student</th>
-                  <th className="text-left py-3 px-4 font-medium text-gray-600">Student ID</th>
-                  <th className="text-left py-3 px-4 font-medium text-gray-600">Class</th>
-                  <th className="text-left py-3 px-4 font-medium text-gray-600">Attendance</th>
-                  <th className="text-left py-3 px-4 font-medium text-gray-600">Contact</th>
-                  <th className="text-left py-3 px-4 font-medium text-gray-600">Status</th>
-                  <th className="text-left py-3 px-4 font-medium text-gray-600">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredStudents.map((student, index) => (
-                  <tr 
-                    key={student.id} 
-                    className="border-b border-gray-100 hover:bg-gray-50 transition-colors animate-fade-in"
-                    style={{ animationDelay: `${index * 0.05}s` }}
-                  >
-                    <td className="py-4 px-4">
-                      <div className="flex items-center">
-                        <img
-                          src={student.avatar}
-                          alt={student.name}
-                          className="h-10 w-10 rounded-full object-cover mr-3"
-                        />
-                        <div>
-                          <p className="font-medium text-gray-900">{student.name}</p>
-                          <p className="text-sm text-gray-500">{student.parentName}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-4 px-4">
-                      <span className="font-mono text-sm">{student.studentId}</span>
-                    </td>
-                    <td className="py-4 px-4">
-                      <Badge variant="secondary">{student.className}</Badge>
-                    </td>
-                    <td className="py-4 px-4">
-                      <span className={`font-semibold ${getAttendanceStatusColor(student.attendanceRate)}`}>
-                        {student.attendanceRate}%
-                      </span>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="text-sm">
-                        <p className="flex items-center text-gray-600">
-                          <Phone className="h-3 w-3 mr-1" />
-                          {student.parentPhone}
-                        </p>
-                      </div>
-                    </td>
-                    <td className="py-4 px-4">
-                      <Badge variant={student.isActive ? "success" : "destructive"}>
-                        {student.isActive ? "Active" : "Inactive"}
-                      </Badge>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex items-center space-x-2">
-                        <Dialog>
-                          <DialogTrigger asChild>
-                            <Button 
-                              variant="ghost" 
-                              size="sm"
-                              onClick={() => setSelectedStudent(student)}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent className="max-w-2xl">
-                            <StudentDetailsModal student={selectedStudent} />
-                          </DialogContent>
-                        </Dialog>
-                        
-                        <Button 
-                          variant="ghost" 
-                          size="sm"
-                          onClick={() => handleEditStudent(student)}
-                        >
-                          <Edit3 className="h-4 w-4" />
-                        </Button>
-                        
-                        <Button 
-                          variant="ghost" 
-                          size="sm"
-                          onClick={() => handleDeleteStudent(student.id)}
-                          className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Empty State */}
-          {filteredStudents.length === 0 && (
-            <div className="text-center py-12">
-              <AlertCircle className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-              <h3 className="text-lg font-medium text-gray-900 mb-2">No students found</h3>
-              <p className="text-gray-500 mb-4">Try adjusting your search or filter criteria</p>
-              <Button variant="outline" onClick={() => {
-                setSearchTerm('');
-                setSelectedClass('all');
-                setFilters({status: 'all', attendanceRange: 'all', enrollmentDate: 'all'});
-                setShowFilters(false);
-              }}>
-                Clear all filters
-              </Button>
             </div>
           )}
         </CardContent>
       </Card>
-
-      {/* Edit Student Dialog */}
-      <Dialog open={isEditingStudent} onOpenChange={setIsEditingStudent}>
-        <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Edit Student</DialogTitle>
-          </DialogHeader>
-          {editingStudent && (
-            <EditStudentForm 
-              student={editingStudent}
-              onClose={() => setIsEditingStudent(false)} 
-              onSubmit={handleUpdateStudent}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
     </div>
   );
 };
-
 
 export default StudentManagement;

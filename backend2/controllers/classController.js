@@ -1,4 +1,5 @@
 import Class from '../models/Class.js';
+import UsageCounterService from '../services/usageCounterService.js';
 import School from '../models/School.js';
 import AuditLog from '../models/AuditLog.js';
 
@@ -16,6 +17,14 @@ export const createClass = async (req, res) => {
     if (!school) {
       return res.status(404).json({ error: 'School not found' });
     }
+
+    // Check if school has exceeded classes limit
+    const hasExceededLimit = await UsageCounterService.hasExceededLimit(school_id, 'classes_created');
+    if (hasExceededLimit) {
+      return res.status(403).json({ 
+        error: 'Maximum number of classes reached for your plan. Please upgrade to create more classes.' 
+      });
+    }
     
     const classRecord = await Class.create({ name, school_id, grade, section, room, schedule });
     
@@ -26,6 +35,9 @@ export const createClass = async (req, res) => {
       action: 'CREATE_CLASS',
       details: JSON.stringify({ name: classRecord.name, class_id: classRecord.id })
     });
+
+    // Track class creation in usage counter
+    await UsageCounterService.incrementCounter(school_id, 'classes_created');
     
     res.status(201).json(classRecord);
   } catch (error) {

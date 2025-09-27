@@ -59,16 +59,31 @@ export const useAuthStore = create(
           if (!USE_MOCK_AUTH) {
             const userData = await authService.login(credentials);
             
+            // Get additional user profile data if needed
+            let fullUserData = userData;
+            
+            // If we only have basic data from login, fetch the full profile
+            if (!userData.full_name && userData.token) {
+              try {
+                const profileResponse = await authService.getProfile();
+                fullUserData = { ...userData, ...profileResponse };
+              } catch (error) {
+                console.error("Error fetching user profile:", error);
+              }
+            }
+            
             // Format user data from API response
             const user = {
               id: userData.id,
-              email: userData.email,
-              name: userData.full_name,
+              teacher_code: userData.teacher_code,
               role: userData.role,
-              avatar: userData.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(userData.full_name)}`,
-              phone: userData.phone || '',
+              school_id: userData.school_id,
+              email: fullUserData.email || '',
+              name: fullUserData.full_name || 'User',
+              avatar: fullUserData.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(fullUserData.full_name || 'User')}`,
+              phone: fullUserData.phone || '',
               employeeId: userData.teacher_code || '',
-              createdAt: userData.created_at,
+              createdAt: fullUserData.created_at || new Date().toISOString(),
               lastLogin: new Date().toISOString(),
               token: userData.token
             };

@@ -27,6 +27,14 @@ class AuditLog {
       throw error;
     }
   }
+  static async getRecentLogs(schoolId, limit = 5, actor = null) {
+    try {
+      return await AuditService.getAuditLogs(schoolId, limit, actor);
+    } catch (error) {
+      console.error('Error getting recent audit logs:', error);
+      throw error;
+    }
+  }
 }
 
 export default AuditLog;

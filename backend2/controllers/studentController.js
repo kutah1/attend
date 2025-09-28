@@ -2,10 +2,11 @@ import Student from '../models/Student.js';
 import Class from '../models/Class.js';
 import School from '../models/School.js';
 import AuditLog from '../models/AuditLog.js';
+import ConflictResolver from '../services/conflictResolver.js';
 
 export const createStudent = async (req, res) => {
   try {
-    const { class_id, school_id, first_name, last_name, is_active, enrolled_at } = req.body;
+    const { class_id, school_id, first_name, last_name, dob, gender, parent_phone, active } = req.body;
     
     // Validate input
     if (!class_id || !school_id) {
@@ -32,9 +33,16 @@ export const createStudent = async (req, res) => {
       school_id,
       first_name,
       last_name,
-      is_active,
-      enrolled_at
+      dob,
+      gender,
+      parent_phone,
+      active
     });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('student', student);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -89,7 +97,7 @@ export const getStudentById = async (req, res) => {
 export const updateStudent = async (req, res) => {
   try {
     const { id } = req.params;
-    const { class_id, first_name, last_name, is_active, enrolled_at } = req.body;
+    const { class_id, first_name, last_name, dob, gender, parent_phone, active } = req.body;
     
     // Validate input
     if (!class_id) {
@@ -102,7 +110,12 @@ export const updateStudent = async (req, res) => {
       return res.status(404).json({ error: 'Student not found' });
     }
     
-    const updatedStudent = await Student.update(id, { class_id, first_name, last_name, is_active, enrolled_at });
+    const updatedStudent = await Student.update(id, { class_id, first_name, last_name, dob, gender, parent_phone, active });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('student', updatedStudent);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -133,6 +146,11 @@ export const deleteStudent = async (req, res) => {
     }
     
     await Student.delete(id);
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('student', { id, deleted: true });
+    }
     
     // Log the action
     await AuditLog.log({

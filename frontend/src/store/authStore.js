@@ -6,7 +6,7 @@ import authService from '../services/auth';
 const MOCK_USERS = [
   {
     id: '1',
-    email: 'headteacher@school.edu',
+    teacher_code: 'HT001',
     name: 'Dr. Sarah Johnson',
     role: 'headteacher',
     avatar: 'https://images.unsplash.com/photo-1494790108755-2616b2e1b1b7?w=150&h=150&fit=crop&crop=face',
@@ -17,7 +17,7 @@ const MOCK_USERS = [
   },
   {
     id: '2',
-    email: 'teacher@school.edu',
+    teacher_code: 'T001',
     name: 'Mr. James Wilson',
     role: 'teacher',
     avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&h=150&fit=crop&crop=face',

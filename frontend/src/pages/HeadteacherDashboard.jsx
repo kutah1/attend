@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Users, 
   GraduationCap, 
@@ -37,6 +37,8 @@ import GamificationHub from '../components/GamificationHub';
 import ProfilePage from '../components/ProfilePage';
 import { useAuthStore } from '../store/authStore';
 import { toast } from 'sonner';
+import localReportService from '../services/localReportService';
+import auditService from '../services/auditService';
 
 const HeadteacherDashboard = () => {
   const [activeView, setActiveView] = useState('dashboard');
@@ -44,14 +46,45 @@ const HeadteacherDashboard = () => {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const { user, logout } = useAuthStore();
 
+  const fetchDashboardData = useCallback(async () => {
+    setIsLoadingDashboard(true);
+    try {
+      // Fetch real dashboard stats
+      const stats = await localReportService.getDashboardSummary(user.school_id);
+      setDashboardStats(stats);
+
+      // Fetch real recent activities (e.g., from audit logs)
+      const activities = await auditService.getRecentActivities(user.school_id, 5); // Limit to 5 recent activities
+      setRecentActivities(activities);
+    } catch (error) {
+      toast.error('Failed to load dashboard data');
+      console.error('Error fetching dashboard data:', error);
+    } finally {
+      setIsLoadingDashboard(false);
+    }
+  }, [user.school_id]);
+
   const handleLogout = () => {
     logout();
     toast.success('Logged out successfully');
     setShowLogoutDialog(false);
   };
 
-  const dashboardStats = MOCK_DASHBOARD_STATS;
-  const recentActivities = MOCK_RECENT_ACTIVITIES;
+  const [dashboardStats, setDashboardStats] = useState({});
+  const [recentActivities, setRecentActivities] = useState([]);
+  const [isLoadingDashboard, setIsLoadingDashboard] = useState(true);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  if (isLoadingDashboard) {
+    return (
+      <div className="flex justify-center items-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      </div>
+    );
+  };
 
   const navigationItems = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
@@ -122,7 +155,7 @@ const HeadteacherDashboard = () => {
               </div>
               <div className="ml-4">
                 <p className="text-sm font-medium text-gray-600">Total Students</p>
-                <p className="text-2xl font-bold text-gray-900">{dashboardStats.totalStudents.toLocaleString()}</p>
+                <p className="text-2xl font-bold text-gray-900">{(dashboardStats?.totalStudents || 0).toLocaleString()}</p>
               </div>
             </div>
           </CardContent>

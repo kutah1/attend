@@ -21,6 +21,15 @@ const gamificationService = {
       throw error;
     }
   },
+  getAchievements: async (schoolId) => {
+    try {
+      const response = await apiClient.get(`/gamification/achievements?school_id=${schoolId}`);
+      return response.data;
+    } catch (error) {
+      console.error(`Error fetching achievements for school ${schoolId}:`, error);
+      throw error;
+    }
+  },
 };
 
 export default gamificationService;

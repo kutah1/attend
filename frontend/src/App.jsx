@@ -1,7 +1,7 @@
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
-import { ToastContainer } from 'react-toastify';
+
 import { ThemeProvider } from 'next-themes';
 import { useAuthStore } from './store/authStore';
 
@@ -17,6 +17,8 @@ const BackendConnectionTest = isDev
 
 // Import pages
 import LoginPage from './pages/LoginPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 import HeadteacherDashboard from './pages/HeadteacherDashboard';
 import TeacherDashboard from './pages/TeacherDashboard';
 
@@ -36,6 +38,8 @@ const App = () => {
         <Routes>
           {/* Public Routes */}
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
 
           {/* Protected Routes - No strict role enforcement, just redirect to correct dashboard */}
           <Route 
@@ -79,18 +83,7 @@ const App = () => {
           }}
         />
         
-        {/* React-Toastify for new notifications */}
-        <ToastContainer 
-          position="bottom-right"
-          autoClose={5000}
-          hideProgressBar={false}
-          newestOnTop
-          closeOnClick
-          rtl={false}
-          pauseOnFocusLoss
-          draggable
-          pauseOnHover
-        />
+
         
         {/* Development tools */}
         {isDev && (

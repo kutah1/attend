@@ -2,14 +2,21 @@ import Class from '../models/Class.js';
 import UsageCounterService from '../services/usageCounterService.js';
 import School from '../models/School.js';
 import AuditLog from '../models/AuditLog.js';
+import ConflictResolver from '../services/conflictResolver.js';
 
 export const createClass = async (req, res) => {
   try {
-    const { name, school_id, grade, section, room, schedule } = req.body;
-    
+    const { name, school_id, level } = req.body;
+    const authenticated_school_id = req.user.school_id; // Get school_id from auth token
+
     // Validate input
     if (!name || !school_id) {
       return res.status(400).json({ error: 'Class name and school ID are required' });
+    }
+
+    // Ensure the class is being created for the authenticated user's school
+    if (school_id !== authenticated_school_id) {
+      return res.status(403).json({ error: 'Access denied. Cannot create class for another school.' });
     }
     
     // Verify that the school exists
@@ -26,7 +33,12 @@ export const createClass = async (req, res) => {
       });
     }
     
-    const classRecord = await Class.create({ name, school_id, grade, section, room, schedule });
+    const classRecord = await Class.create({ name, school_id, level });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('class', classRecord);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -76,7 +88,7 @@ export const getClassById = async (req, res) => {
 export const updateClass = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, grade, section, room, schedule } = req.body;
+    const { name, level } = req.body;
     
     // Validate input
     if (!name) {
@@ -89,7 +101,12 @@ export const updateClass = async (req, res) => {
       return res.status(404).json({ error: 'Class not found' });
     }
     
-    const updatedClass = await Class.update(id, { name, grade, section, room, schedule });
+    const updatedClass = await Class.update(id, { name, level });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('class', updatedClass);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -120,6 +137,11 @@ export const deleteClass = async (req, res) => {
     }
     
     await Class.delete(id);
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('class', { id, deleted: true });
+    }
     
     // Log the action
     await AuditLog.log({

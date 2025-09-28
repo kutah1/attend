@@ -35,7 +35,7 @@ const AttendanceForm = () => {
           attendanceMap[record.student_code] = record.status;
         });
         setAttendanceData(attendanceMap);
-      } catch (err) {
+      } catch {
         setError('Failed to load attendance data.');
       } finally {
         setLoading(false);
@@ -63,7 +63,7 @@ const AttendanceForm = () => {
       }));
       await attendanceService.markBulkAttendance(records, user.employeeId, date, user.school_id);
       toast.success('Attendance saved successfully');
-    } catch (err) {
+    } catch {
       toast.error('Failed to save attendance.');
     } finally {
       setSubmitting(false);

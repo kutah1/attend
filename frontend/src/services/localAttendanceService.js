@@ -7,8 +7,8 @@
  */
 
 import dbService, { STORES } from './dbService';
-import attendanceService from './attendanceService';
-import { toast } from 'react-toastify';
+
+import { toast } from 'sonner';
 
 const localAttendanceService = {
   /**
@@ -23,32 +23,12 @@ const localAttendanceService = {
         ...attendanceData,
         local_id: `${attendanceData.student_code}-${attendanceData.date}`,
         local_created_at: new Date().toISOString(),
+        local_updated_at: new Date().toISOString(), // Add local_updated_at here
         synced: false
       };
       
       // Store locally
       const id = await dbService.add(STORES.ATTENDANCE, record);
-      
-      // Try to sync with server if online
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverResponse = await attendanceService.markAttendance(attendanceData);
-          
-          // Update local record with server data and mark as synced
-          const updatedRecord = {
-            ...record,
-            ...serverResponse,
-            synced: true
-          };
-          
-          await dbService.put(STORES.ATTENDANCE, updatedRecord, false);
-          return updatedRecord;
-        }
-      } catch (syncError) {
-        console.log('Failed to sync attendance with server. Will sync later.', syncError);
-        // We don't throw here since the local storage was successful
-      }
       
       return { ...record, id };
     } catch (error) {
@@ -79,47 +59,12 @@ const localAttendanceService = {
           school_id: schoolId,
           local_id: `${record.student_code}-${date}`,
           local_created_at: new Date().toISOString(),
+          local_updated_at: new Date().toISOString(), // Add local_updated_at here
           synced: false
         };
         
         const id = await dbService.add(STORES.ATTENDANCE, localRecord);
         savedRecords.push({ ...localRecord, id });
-      }
-      
-      // Try to sync with server if online
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverResponse = await attendanceService.markBulkAttendance(
-            attendanceRecords,
-            teacherCode,
-            date,
-            schoolId
-          );
-          
-          // Update local records with server data
-          for (const serverRecord of serverResponse) {
-            const matchingLocal = savedRecords.find(
-              r => r.student_code === serverRecord.student_code && r.date === serverRecord.date
-            );
-            
-            if (matchingLocal) {
-              await dbService.put(
-                STORES.ATTENDANCE, 
-                {
-                  ...matchingLocal,
-                  ...serverRecord,
-                  synced: true
-                }, 
-                false
-              );
-            }
-          }
-        }
-      } catch (syncError) {
-        console.log('Failed to sync bulk attendance with server. Will sync later.', syncError);
-        // We don't throw here since the local storage was successful
-        toast.warning('Saved attendance locally. Will sync when connected.');
       }
       
       return savedRecords;
@@ -139,53 +84,6 @@ const localAttendanceService = {
    */
   getClassAttendance: async (classId, date) => {
     try {
-      // Try to get from server first
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverRecords = await attendanceService.getClassAttendance(classId, date);
-          
-          // Update local cache with server data
-          for (const record of serverRecords) {
-            const localRecord = await dbService.queryByIndex(
-              STORES.ATTENDANCE, 
-              'composite', 
-              [record.student_code, record.date]
-            );
-            
-            if (localRecord.length === 0) {
-              // Record doesn't exist locally, add it
-              await dbService.add(
-                STORES.ATTENDANCE,
-                {
-                  ...record,
-                  class_id: classId,
-                  synced: true
-                },
-                false
-              );
-            } else {
-              // Update existing record
-              await dbService.put(
-                STORES.ATTENDANCE,
-                {
-                  ...localRecord[0],
-                  ...record,
-                  class_id: classId,
-                  synced: true
-                },
-                false
-              );
-            }
-          }
-          
-          return serverRecords;
-        }
-      } catch (serverError) {
-        console.log('Failed to fetch attendance from server. Using local data.', serverError);
-        // Fall back to local data
-      }
-      
       // Get from local IndexedDB
       const localRecords = await dbService.queryByIndex(
         STORES.ATTENDANCE, 
@@ -215,51 +113,6 @@ const localAttendanceService = {
       
       if (!student) {
         throw new Error(`Student with ID ${studentId} not found`);
-      }
-      
-      // Try to get from server first
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverRecords = await attendanceService.getStudentAttendance(studentId, options);
-          
-          // Update local cache with server data
-          for (const record of serverRecords) {
-            const localRecord = await dbService.queryByIndex(
-              STORES.ATTENDANCE, 
-              'composite', 
-              [record.student_code, record.date]
-            );
-            
-            if (localRecord.length === 0) {
-              // Record doesn't exist locally, add it
-              await dbService.add(
-                STORES.ATTENDANCE,
-                {
-                  ...record,
-                  synced: true
-                },
-                false
-              );
-            } else {
-              // Update existing record
-              await dbService.put(
-                STORES.ATTENDANCE,
-                {
-                  ...localRecord[0],
-                  ...record,
-                  synced: true
-                },
-                false
-              );
-            }
-          }
-          
-          return serverRecords;
-        }
-      } catch (serverError) {
-        console.log('Failed to fetch student attendance from server. Using local data.', serverError);
-        // Fall back to local data
       }
       
       // Get from local IndexedDB

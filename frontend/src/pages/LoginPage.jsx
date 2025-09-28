@@ -113,6 +113,11 @@ const LoginPage = () => {
                   {errors.password.message}
                 </p>
               )}
+              <div className="text-sm text-right mt-2">
+                <a href="/forgot-password" className="font-medium text-blue-600 hover:text-blue-500">
+                  Forgot password?
+                </a>
+              </div>
             </div>
           </div>
 

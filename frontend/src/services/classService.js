@@ -5,19 +5,16 @@
  */
 
 import apiClient from './apiClient';
+import dbService, { STORES } from './dbService';
 
 const classService = {
-  /**
-   * Get classes for a school
-   * @param {string} schoolId - School ID
-   * @returns {Promise<Array>} Array of classes
-   */
-  getClassesBySchool: async (schoolId) => {
+  getClasses: async (schoolId) => {
     try {
-      const response = await apiClient.get(`/classes?school_id=${schoolId}`);
-      return response.data;
+      const classes = await dbService.getAll(STORES.CLASSES);
+      // Filter by schoolId if necessary, assuming classes are associated with a school
+      return classes.filter(cls => cls.school_id === schoolId);
     } catch (error) {
-      console.error(`Error fetching classes for school ${schoolId}:`, error);
+      console.error('Error fetching classes from local DB:', error);
       throw error;
     }
   },
@@ -44,10 +41,10 @@ const classService = {
    */
   createClass: async (classData) => {
     try {
-      const response = await apiClient.post('/classes', classData);
-      return response.data;
+      const id = await dbService.add(STORES.CLASSES, classData);
+      return { id, ...classData };
     } catch (error) {
-      console.error('Error creating class:', error);
+      console.error('Error creating class locally:', error);
       throw error;
     }
   },
@@ -60,10 +57,10 @@ const classService = {
    */
   updateClass: async (classId, classData) => {
     try {
-      const response = await apiClient.put(`/classes/${classId}`, classData);
-      return response.data;
+      await dbService.put(STORES.CLASSES, { id: classId, ...classData });
+      return { id: classId, ...classData };
     } catch (error) {
-      console.error(`Error updating class with ID ${classId}:`, error);
+      console.error('Error updating class locally:', error);
       throw error;
     }
   },
@@ -75,10 +72,10 @@ const classService = {
    */
   deleteClass: async (classId) => {
     try {
-      const response = await apiClient.delete(`/classes/${classId}`);
-      return response.data;
+      await dbService.delete(STORES.CLASSES, classId);
+      return { message: 'Class deleted locally' };
     } catch (error) {
-      console.error(`Error deleting class with ID ${classId}:`, error);
+      console.error('Error deleting class locally:', error);
       throw error;
     }
   },

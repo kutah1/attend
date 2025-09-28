@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   User, 
   Mail, 
@@ -23,11 +23,147 @@ import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { useAuthStore } from '../store/authStore';
 import { toast } from 'sonner';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from './ui/dialog';
+import { useForm } from 'react-hook-form';
+import authService from '../services/auth';
+import localAuditService from '../services/auditService'; // Assuming this is the correct path
+import localTeacherService from '../services/teacherService';
+
+const ChangePasswordDialog = ({ onClose }) => {
+  const { register, handleSubmit, watch, reset, formState: { errors } } = useForm();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const newPassword = watch("newPassword", "");
+
+  const onSubmit = async (data) => {
+    setIsSubmitting(true);
+    try {
+      await authService.changePassword(data.currentPassword, data.newPassword);
+      toast.success('Password updated successfully!');
+      onClose();
+      reset();
+    } catch (error) {
+      console.error('Change password error:', error);
+      toast.error(error.message || 'Failed to change password.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+      <div>
+        <label htmlFor="currentPassword" className="block text-sm font-medium text-gray-700 mb-1">
+          Current Password
+        </label>
+        <Input
+          {...register('currentPassword', { required: 'Current password is required' })}
+          type="password"
+          placeholder="Enter current password"
+          disabled={isSubmitting}
+        />
+        {errors.currentPassword && <p className="mt-1 text-sm text-red-600">{errors.currentPassword.message}</p>}
+      </div>
+      <div>
+        <label htmlFor="newPassword" className="block text-sm font-medium text-gray-700 mb-1">
+          New Password
+        </label>
+        <Input
+          {...register('newPassword', {
+            required: 'New password is required',
+            minLength: { value: 8, message: 'Password must be at least 8 characters' }
+          })}
+          type="password"
+          placeholder="Enter new password"
+          disabled={isSubmitting}
+        />
+        {errors.newPassword && <p className="mt-1 text-sm text-red-600">{errors.newPassword.message}</p>}
+      </div>
+      <div>
+        <label htmlFor="confirmPassword" className="block text-sm font-medium text-gray-700 mb-1">
+          Confirm New Password
+        </label>
+        <Input
+          {...register('confirmPassword', {
+            required: 'Please confirm your new password',
+            validate: value => value === newPassword || 'The passwords do not match'
+          })}
+          type="password"
+          placeholder="Confirm new password"
+          disabled={isSubmitting}
+        />
+        {errors.confirmPassword && <p className="mt-1 text-sm text-red-600">{errors.confirmPassword.message}</p>}
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>Cancel</Button>
+        <Button type="submit" disabled={isSubmitting}>Change Password</Button>
+      </DialogFooter>
+    </form>
+  );
+};
+
+const ActivityTab = () => {
+  const [recentActivities, setRecentActivities] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const { user } = useAuthStore();
+
+  useEffect(() => {
+    const fetchActivities = async () => {
+      setIsLoading(true);
+      try {
+        const activities = await localAuditService.getRecentActivities(user.school_id, 10);
+        setRecentActivities(activities);
+      } catch (error) {
+        console.error('Error fetching recent activities:', error);
+        toast.error('Failed to load recent activities.');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    if (user?.school_id) {
+      fetchActivities();
+    }
+  }, [user]);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Recent Activity</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <div className="flex justify-center items-center h-32">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+          </div>
+        ) : recentActivities.length === 0 ? (
+          <p className="text-gray-500">No recent activity found.</p>
+        ) : (
+          <div className="space-y-4">
+            {recentActivities.map((activity, index) => {
+              const Icon = Activity; // Default icon
+              return (
+                <div key={index} className="flex items-center space-x-3 py-2">
+                  <div className="p-2 bg-blue-100 rounded-lg">
+                    <Icon className="h-4 w-4 text-blue-600" />
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-sm font-medium text-gray-900">{activity.action}: {activity.details}</p>
+                    <p className="text-xs text-gray-500">{new Date(activity.created_at).toLocaleString()}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+};
 
 const ProfilePage = () => {
   const { user, updateUser } = useAuthStore();
   const [isEditing, setIsEditing] = useState(false);
   const [activeTab, setActiveTab] = useState('profile');
+  const [isChangePasswordDialogOpen, setIsChangePasswordDialogOpen] = useState(false);
   const [formData, setFormData] = useState({
     name: user?.name || '',
     email: user?.email || '',
@@ -45,10 +181,16 @@ const ProfilePage = () => {
     attendance_alerts: true
   });
 
-  const handleSave = () => {
-    updateUser(formData);
-    setIsEditing(false);
-    toast.success('Profile updated successfully');
+  const handleSave = async () => {
+    try {
+      await localTeacherService.updateProfile(user.id, formData);
+      updateUser(formData); // Update the global auth store with new data
+      setIsEditing(false);
+      toast.success('Profile updated successfully');
+    } catch (error) {
+      console.error('Error saving profile:', error);
+      toast.error('Failed to update profile.');
+    }
   };
 
   const handleCancel = () => {
@@ -293,10 +435,20 @@ const ProfilePage = () => {
           <CardTitle>Password & Security</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <Button className="w-full md:w-auto">
-            <Lock className="h-4 w-4 mr-2" />
-            Change Password
-          </Button>
+          <Dialog open={isChangePasswordDialogOpen} onOpenChange={setIsChangePasswordDialogOpen}>
+            <DialogTrigger asChild>
+              <Button className="w-full md:w-auto">
+                <Lock className="h-4 w-4 mr-2" />
+                Change Password
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Change Your Password</DialogTitle>
+              </DialogHeader>
+              <ChangePasswordDialog onClose={() => setIsChangePasswordDialogOpen(false)} />
+            </DialogContent>
+          </Dialog>
           
           <div className="pt-4 border-t">
             <h4 className="font-medium text-gray-900 mb-3">Two-Factor Authentication</h4>
@@ -312,70 +464,6 @@ const ProfilePage = () => {
     </div>
   );
 
-  const renderActivityTab = () => (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent Activity</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {[
-              { action: 'Updated student attendance', time: '2 hours ago', icon: Clock },
-              { action: 'Generated monthly report', time: '1 day ago', icon: BookOpen },
-              { action: 'Added new student', time: '3 days ago', icon: User },
-              { action: 'Modified class schedule', time: '1 week ago', icon: Calendar }
-            ].map((activity, index) => {
-              const Icon = activity.icon;
-              return (
-                <div key={index} className="flex items-center space-x-3 py-2">
-                  <div className="p-2 bg-blue-100 rounded-lg">
-                    <Icon className="h-4 w-4 text-blue-600" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-medium text-gray-900">{activity.action}</p>
-                    <p className="text-xs text-gray-500">{activity.time}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Achievements */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Achievements</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[
-              { title: 'Perfect Attendance', description: 'Recorded 100% attendance for a month', earned: true },
-              { title: 'Data Master', description: 'Completed 100 data entries', earned: true },
-              { title: 'Report Expert', description: 'Generated 50 reports', earned: false },
-              { title: 'Team Player', description: 'Collaborated on 10 projects', earned: false }
-            ].map((achievement, index) => (
-              <div key={index} className={`p-4 rounded-lg border ${achievement.earned ? 'bg-yellow-50 border-yellow-200' : 'bg-gray-50 border-gray-200'}`}>
-                <div className="flex items-center space-x-3">
-                  <Award className={`h-6 w-6 ${achievement.earned ? 'text-yellow-600' : 'text-gray-400'}`} />
-                  <div>
-                    <h4 className={`font-medium ${achievement.earned ? 'text-yellow-900' : 'text-gray-600'}`}>
-                      {achievement.title}
-                    </h4>
-                    <p className={`text-sm ${achievement.earned ? 'text-yellow-700' : 'text-gray-500'}`}>
-                      {achievement.description}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
-
   const renderTabContent = () => {
     switch (activeTab) {
       case 'notifications':
@@ -383,7 +471,7 @@ const ProfilePage = () => {
       case 'security':
         return renderSecurityTab();
       case 'activity':
-        return renderActivityTab();
+        return <ActivityTab />;
       default:
         return renderProfileTab();
     }

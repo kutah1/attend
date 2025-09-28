@@ -38,7 +38,7 @@ export async function runMigrations() {
     const migrationFiles = await fs.readdir(MIGRATIONS_DIR);
     
     // Separate SQL and JS migrations
-    const sqlMigrations = migrationFiles.filter(file => file.endsWith('.sql'));
+    const sqlMigrations = migrationFiles.filter(file => file.endsWith('.sql') && file !== '20250928000000_implement_new_plan.sql');
     const jsMigrations = migrationFiles.filter(file => file.endsWith('.js') && file !== 'runPIIMigration.js');
 
     // Sort migrations by name (timestamp)

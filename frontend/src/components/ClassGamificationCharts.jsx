@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
-import gamificationService from '../services/gamificationService';
+
+import localGamificationService from '../services/localGamificationService';
 import { toast } from 'sonner';
 
 const ClassGamificationCharts = ({ classId }) => {
@@ -14,9 +15,9 @@ const ClassGamificationCharts = ({ classId }) => {
       if (classId) {
         try {
           setLoading(true);
-          const response = await gamificationService.getClassCharts(classId, period);
+          const response = await localGamificationService.getClassCharts(classId, period);
           setChartData(response);
-        } catch (err) {
+        } catch {
           toast.error('Failed to load class charts.');
         } finally {
           setLoading(false);

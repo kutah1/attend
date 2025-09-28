@@ -191,6 +191,76 @@ class ReportService {
     'Notes': ['notes', 'comments', 'remarks']
   };
 
+  static async getDashboardSummary(schoolId) {
+    const db = await getDbConnection();
+    try {
+      // 1. Get total students
+      const totalStudentsResult = await db.get(
+        'SELECT COUNT(*) as count FROM students WHERE school_id = ?',
+        [schoolId]
+      );
+      const totalStudents = totalStudentsResult ? totalStudentsResult.count : 0;
+
+      // 2. Get total teachers
+      const totalTeachersResult = await db.get(
+        'SELECT COUNT(*) as count FROM teachers WHERE school_id = ?',
+        [schoolId]
+      );
+      const totalTeachers = totalTeachersResult ? totalTeachersResult.count : 0;
+
+      // 3. Get total classes
+      const totalClassesResult = await db.get(
+        'SELECT COUNT(*) as count FROM classes WHERE school_id = ?',
+        [schoolId]
+      );
+      const totalClasses = totalClassesResult ? totalClassesResult.count : 0;
+
+      // 4. Calculate today's attendance rate
+      const today = new Date().toISOString().split('T')[0];
+      const attendanceSummary = await db.get(
+        `SELECT 
+          SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END) as presentToday,
+          SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END) as absentToday,
+          SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END) as lateToday,
+          SUM(CASE WHEN status = 'excused' THEN 1 ELSE 0 END) as excusedToday,
+          COUNT(*) as totalRecordsToday
+        FROM attendance
+        WHERE school_id = ? AND date = ?`,
+        [schoolId, today]
+      );
+
+      const presentToday = attendanceSummary?.presentToday || 0;
+      const absentToday = attendanceSummary?.absentToday || 0;
+      const lateToday = attendanceSummary?.lateToday || 0;
+      const excusedToday = attendanceSummary?.excusedToday || 0;
+      const totalRecordsToday = attendanceSummary?.totalRecordsToday || 0;
+
+      let todayAttendanceRate = 0;
+      if (totalRecordsToday > 0) {
+        todayAttendanceRate = ((presentToday + lateToday) / totalRecordsToday) * 100;
+      }
+
+      return {
+        totalStudents,
+        totalTeachers,
+        totalClasses,
+        presentToday,
+        absentToday,
+        lateToday,
+        excusedToday,
+        todayAttendanceRate: todayAttendanceRate.toFixed(1),
+        // Placeholder for weekly/monthly attendance rates - would require more complex queries
+        weeklyAttendanceRate: 0,
+        monthlyAttendanceRate: 0,
+      };
+    } catch (error) {
+      console.error('Error getting dashboard summary:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
   static async importCsv(csvContent, schoolId, options = {}) {
     const {
       chunkSize = 100, // Process records in chunks of this size

@@ -7,8 +7,8 @@
  */
 
 import dbService, { STORES } from './dbService';
-import classService from './classService';
-import { toast } from 'react-toastify';
+
+import { toast } from 'sonner';
 
 const localClassService = {
   /**
@@ -18,48 +18,6 @@ const localClassService = {
    */
   getClassesBySchool: async (schoolId) => {
     try {
-      // Try to get from server first
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverClasses = await classService.getClassesBySchool(schoolId);
-          
-          // Update local cache
-          for (const cls of serverClasses) {
-            // Check if class exists locally
-            const localClass = await dbService.getById(STORES.CLASSES, cls.id);
-            
-            if (!localClass) {
-              // Add to local DB
-              await dbService.add(
-                STORES.CLASSES, 
-                {
-                  ...cls,
-                  synced: true
-                }, 
-                false
-              );
-            } else {
-              // Update local record
-              await dbService.put(
-                STORES.CLASSES,
-                {
-                  ...localClass,
-                  ...cls,
-                  synced: true
-                },
-                false
-              );
-            }
-          }
-          
-          return serverClasses;
-        }
-      } catch (serverError) {
-        console.log('Failed to fetch classes from server. Using local data.', serverError);
-        // Fall back to local cache
-      }
-      
       // Get from local IndexedDB
       const localClasses = await dbService.queryByIndex(
         STORES.CLASSES, 
@@ -82,45 +40,6 @@ const localClassService = {
    */
   getClassById: async (classId) => {
     try {
-      // Try to get from server first
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverClass = await classService.getClassById(classId);
-          
-          // Update local cache
-          const localClass = await dbService.getById(STORES.CLASSES, classId);
-          
-          if (!localClass) {
-            // Add to local DB
-            await dbService.add(
-              STORES.CLASSES, 
-              {
-                ...serverClass,
-                synced: true
-              }, 
-              false
-            );
-          } else {
-            // Update local record
-            await dbService.put(
-              STORES.CLASSES,
-              {
-                ...localClass,
-                ...serverClass,
-                synced: true
-              },
-              false
-            );
-          }
-          
-          return serverClass;
-        }
-      } catch (serverError) {
-        console.log(`Failed to fetch class ${classId} from server. Using local data.`, serverError);
-        // Fall back to local cache
-      }
-      
       // Get from local IndexedDB
       const localClass = await dbService.getById(STORES.CLASSES, classId);
       
@@ -151,35 +70,6 @@ const localClassService = {
       };
       
       const id = await dbService.add(STORES.CLASSES, localClass);
-      
-      // Try to sync with server if online
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverClass = await classService.createClass(classData);
-          
-          // Update local record with server data
-          await dbService.put(
-            STORES.CLASSES,
-            {
-              ...localClass,
-              ...serverClass,
-              id: serverClass.id, // Use server-generated ID
-              synced: true
-            },
-            false
-          );
-          
-          // Delete the temporary local record
-          await dbService.delete(STORES.CLASSES, id, false);
-          
-          return serverClass;
-        }
-      } catch (syncError) {
-        console.log('Failed to sync new class with server. Will sync later.', syncError);
-        toast.warning('Class saved locally. Will sync when connected.');
-        // We don't throw here since local storage was successful
-      }
       
       return { ...localClass, id };
     } catch (error) {
@@ -214,31 +104,6 @@ const localClassService = {
       
       await dbService.put(STORES.CLASSES, updatedClass);
       
-      // Try to sync with server if online
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverClass = await classService.updateClass(classId, classData);
-          
-          // Update local record with server data
-          await dbService.put(
-            STORES.CLASSES,
-            {
-              ...updatedClass,
-              ...serverClass,
-              synced: true
-            },
-            false
-          );
-          
-          return serverClass;
-        }
-      } catch (syncError) {
-        console.log('Failed to sync updated class with server. Will sync later.', syncError);
-        toast.warning('Class updated locally. Will sync when connected.');
-        // We don't throw here since local storage was successful
-      }
-      
       return updatedClass;
     } catch (error) {
       console.error('Error updating class locally:', error);
@@ -256,20 +121,6 @@ const localClassService = {
     try {
       // Delete locally first
       await dbService.delete(STORES.CLASSES, classId);
-      
-      // Try to sync with server if online
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          await classService.deleteClass(classId);
-        } else {
-          toast.warning('Class deleted locally. Will sync when connected.');
-        }
-      } catch (syncError) {
-        console.log('Failed to sync class deletion with server. Will sync later.', syncError);
-        toast.warning('Class deleted locally. Will sync when connected.');
-        // We don't throw here since local deletion was successful
-      }
     } catch (error) {
       console.error('Error deleting class locally:', error);
       toast.error('Failed to delete class. Please try again.');

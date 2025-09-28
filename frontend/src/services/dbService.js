@@ -8,7 +8,7 @@
 
 // Database constants
 const DB_NAME = 'attendance_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 // Define store names (tables)
 const STORES = {
@@ -18,7 +18,9 @@ const STORES = {
   TEACHERS: 'teachers',
   ATTENDANCE: 'attendance',
   AUDIT_LOGS: 'audit_logs',
-  SYNC_QUEUE: 'sync_queue'
+  SYNC_QUEUE: 'sync_queue',
+  GAMIFICATION_CHARTS: 'gamification_charts',
+  ACHIEVEMENTS: 'achievements'
 };
 
 /**
@@ -76,6 +78,7 @@ const openDatabase = () => {
         attendanceStore.createIndex('student_code', 'student_code', { unique: false });
         attendanceStore.createIndex('date', 'date', { unique: false });
         attendanceStore.createIndex('class_id', 'class_id', { unique: false });
+        attendanceStore.createIndex('school_id', 'school_id', { unique: false });
         attendanceStore.createIndex('composite', ['student_code', 'date'], { unique: false });
         attendanceStore.createIndex('synced', 'synced', { unique: false });
       }
@@ -92,6 +95,17 @@ const openDatabase = () => {
         syncQueueStore.createIndex('operation', 'operation', { unique: false });
         syncQueueStore.createIndex('timestamp', 'timestamp', { unique: false });
         syncQueueStore.createIndex('attempts', 'attempts', { unique: false });
+      }
+
+      if (!db.objectStoreNames.contains(STORES.GAMIFICATION_CHARTS)) {
+        const gamificationChartsStore = db.createObjectStore(STORES.GAMIFICATION_CHARTS, { keyPath: 'id' });
+        gamificationChartsStore.createIndex('class_id', 'class_id', { unique: false });
+        gamificationChartsStore.createIndex('period', 'period', { unique: false });
+      }
+
+      if (!db.objectStoreNames.contains(STORES.ACHIEVEMENTS)) {
+        const achievementsStore = db.createObjectStore(STORES.ACHIEVEMENTS, { keyPath: 'id' });
+        achievementsStore.createIndex('school_id', 'school_id', { unique: false });
       }
     };
   });

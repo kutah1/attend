@@ -1,8 +1,10 @@
+
 import Attendance from '../models/Attendance.js';
 import Student from '../models/Student.js';
 import Teacher from '../models/Teacher.js';
 import AuditLog from '../models/AuditLog.js';
 import UsageCounterService from '../services/usageCounterService.js';
+import ConflictResolver from '../services/conflictResolver.js';
 
 export const markAttendance = async (req, res) => {
   try {
@@ -17,9 +19,9 @@ export const markAttendance = async (req, res) => {
         error: 'Student code, status, date, teacher code, and school ID are required'
       });
     }    
-    if (!['present', 'absent', 'late'].includes(status)) {
+    if (!['present', 'absent', 'late', 'excused'].includes(status)) {
       return res.status(400).json({ 
-        error: 'Status must be one of: present, absent, late' 
+        error: 'Status must be one of: present, absent, late, excused' 
       });
     }
 
@@ -124,7 +126,7 @@ export const markBulkAttendance = async (req, res) => {
             });
           }
     
-          if (!['present', 'absent', 'late'].includes(record.status)) {
+          if (!['present', 'absent', 'late', 'excused'].includes(record.status)) {
             return res.status(400).json({
               error: `Invalid status "${record.status}" for student ${record.student_code}`
             });
@@ -232,6 +234,11 @@ export const updateAttendance = async (req, res) => {
     }
     
     const updatedAttendance = await Attendance.update(id, { status, date, notes, teacher_code });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('attendance', updatedAttendance);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -262,6 +269,11 @@ export const deleteAttendance = async (req, res) => {
     }
     
     await Attendance.delete(id);
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('attendance', { id, deleted: true });
+    }
     
     // Log the action
     await AuditLog.log({

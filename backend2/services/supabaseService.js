@@ -53,9 +53,9 @@ class SupabaseService {
       
       if (operation === 'delete') {
         // Handle delete operation
-        // Not implemented in MVP - would delete from Supabase
-        console.warn('Delete operation not fully implemented in MVP');
-        return { success: true, message: 'Delete operations are recorded but not propagated to cloud in MVP' };
+        const { error } = await supabase.from(entity).delete().eq('id', data.id);
+        if (error) throw error;
+        return { success: true, message: `${entity} deleted` };
       }
       
       // For create/update, map to the appropriate sync method
@@ -95,6 +95,12 @@ class SupabaseService {
 
   static async syncSchool(school) {
     try {
+      if (school.deleted) {
+        const { error } = await supabase.from('schools').delete().eq('id', school.id);
+        if (error) throw error;
+        return { success: true, message: 'School deleted' };
+      }
+
       // Generate a slug if not provided (required by Supabase schema)
       const slug = school.slug || school.name
         .toLowerCase()
@@ -154,15 +160,18 @@ class SupabaseService {
   
   static async syncClass(classData) {
     try {
+      if (classData.deleted) {
+        const { error } = await supabase.from('classes').delete().eq('id', classData.id);
+        if (error) throw error;
+        return { success: true, message: 'Class deleted' };
+      }
+
       // Format data for Supabase (non-PII only)
       const supabaseClass = {
         id: classData.id,
         school_id: classData.school_id,
         name: classData.name,
-        grade: classData.grade,
-        section: classData.section,
-        room: classData.room,
-        schedule: classData.schedule,
+        level: classData.level,
         created_at: new Date().toISOString()
       };
       
@@ -182,21 +191,27 @@ class SupabaseService {
   
   static async syncTeacher(teacher) {
     try {
+      if (teacher.deleted) {
+        const { error } = await supabase.from('teachers').delete().eq('id', teacher.id);
+        if (error) throw error;
+        return { success: true, message: 'Teacher deleted' };
+      }
+
       // Format data for Supabase (non-PII only)
       const teacherData = {
         id: teacher.id,
         teacher_code: teacher.teacher_code,
         school_id: teacher.school_id,
         role: teacher.role,
+        email: teacher.email,
+        phone: teacher.phone,
         approved: teacher.approved,
-        department: teacher.department,
-        user_id: teacher.user_id, // Added for RLS
         created_at: new Date().toISOString()
       };
       
       // Insert or update in Supabase
       const { data, error } = await supabase
-        .from('teachers_cloud')
+        .from('teachers')
         .upsert(teacherData, { onConflict: 'id' });
       
       if (error) throw error;
@@ -210,20 +225,30 @@ class SupabaseService {
   
   static async syncStudent(student) {
     try {
+      if (student.deleted) {
+        const { error } = await supabase.from('students').delete().eq('id', student.id);
+        if (error) throw error;
+        return { success: true, message: 'Student deleted' };
+      }
+
       // Format data for Supabase (non-PII only)
       const studentData = {
         id: student.id,
         student_code: student.student_code,
         class_id: student.class_id,
         school_id: student.school_id,
-        is_active: student.is_active === false ? false : true, // Ensure boolean value, default to true
-        enrolled_at: student.enrolled_at || new Date().toISOString().split('T')[0], // Default to today
+        first_name: student.first_name,
+        last_name: student.last_name,
+        dob: student.dob,
+        gender: student.gender,
+        parent_phone: student.parent_phone,
+        active: student.active,
         created_at: new Date().toISOString()
       };
       
       // Insert or update in Supabase
       const { data, error } = await supabase
-        .from('students_cloud')
+        .from('students')
         .upsert(studentData, { onConflict: 'id' });
       
       if (error) throw error;
@@ -237,6 +262,12 @@ class SupabaseService {
   
   static async syncAttendance(attendance) {
     try {
+      if (attendance.deleted) {
+        const { error } = await supabase.from('attendance').delete().eq('id', attendance.id);
+        if (error) throw error;
+        return { success: true, message: 'Attendance deleted' };
+      }
+
       const attendanceData = {
         id: attendance.id,
         school_id: attendance.school_id,
@@ -245,7 +276,7 @@ class SupabaseService {
         teacher_code: attendance.teacher_code,
         date: attendance.date,
         status: attendance.status,
-        notes: attendance.notes,
+        note: attendance.note,
         local_updated_at: attendance.local_updated_at,
         server_updated_at: new Date().toISOString()
       };
@@ -265,7 +296,7 @@ class SupabaseService {
       // If record exists, check timestamps for conflict resolution
       if (existingRecord) {
         const existingDate = new Date(existingRecord.local_updated_at);
-        const newDate = new Date(attendance.updated_at);
+        const newDate = new Date(attendance.local_updated_at);
         
         // If existing record is newer, we have a conflict
         if (existingDate > newDate) {
@@ -504,14 +535,27 @@ class SupabaseService {
         
         if (!localSchool) {
           await db.run(
-            'INSERT INTO schools (id, name, plan_code, created_at) VALUES (?, ?, ?, ?)',
-            [school.id, school.name, school.plan_code, school.created_at]
+            'INSERT INTO schools (id, name, plan_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+            [school.id, school.name, school.plan_code, school.created_at, school.updated_at]
           );
-        } else if (new Date(localSchool.created_at) < new Date(school.created_at)) {
-          await db.run(
-            'UPDATE schools SET name = ?, plan_code = ? WHERE id = ?',
-            [school.name, school.plan_code, school.id]
-          );
+        } else {
+          const localDate = new Date(localSchool.updated_at);
+          const cloudDate = new Date(school.updated_at);
+          
+          if (cloudDate > localDate) {
+            // Cloud is newer, update local
+            await db.run(
+              'UPDATE schools SET name = ?, plan_code = ?, updated_at = ? WHERE id = ?',
+              [school.name, school.plan_code, school.updated_at, school.id]
+            );
+          } else if (cloudDate < localDate) {
+            // Local is newer, track for upload in next sync
+            conflicts.push({
+              entity: 'school',
+              local: localSchool,
+              cloud: school
+            });
+          }
         }
       }
       
@@ -527,9 +571,27 @@ class SupabaseService {
         
         if (!localClass) {
           await db.run(
-            'INSERT INTO classes (id, name, school_id) VALUES (?, ?, ?)',
-            [cls.id, cls.name, cls.school_id]
+            'INSERT INTO classes (id, name, school_id, level, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [cls.id, cls.name, cls.school_id, cls.level, cls.created_at, cls.updated_at]
           );
+        } else {
+          const localDate = new Date(localClass.updated_at);
+          const cloudDate = new Date(cls.updated_at);
+          
+          if (cloudDate > localDate) {
+            // Cloud is newer, update local
+            await db.run(
+              'UPDATE classes SET name = ?, school_id = ?, level = ?, updated_at = ? WHERE id = ?',
+              [cls.name, cls.school_id, cls.level, cls.updated_at, cls.id]
+            );
+          } else if (cloudDate < localDate) {
+            // Local is newer, track for upload in next sync
+            conflicts.push({
+              entity: 'class',
+              local: localClass,
+              cloud: cls
+            });
+          }
         }
       }
       
@@ -545,14 +607,27 @@ class SupabaseService {
         
         if (!localTeacher) {
           await db.run(
-            'INSERT INTO teachers (id, teacher_code, role, school_id, approved) VALUES (?, ?, ?, ?, ?)',
-            [teacher.id, teacher.teacher_code, teacher.role, teacher.school_id, teacher.approved]
+            'INSERT INTO teachers (id, teacher_code, role, school_id, approved, email, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [teacher.id, teacher.teacher_code, teacher.role, teacher.school_id, teacher.approved, teacher.email, teacher.phone, teacher.created_at, teacher.updated_at]
           );
-        } else if (localTeacher.approved !== teacher.approved) {
-          await db.run(
-            'UPDATE teachers SET approved = ? WHERE id = ?',
-            [teacher.approved, teacher.id]
-          );
+        } else {
+          const localDate = new Date(localTeacher.updated_at);
+          const cloudDate = new Date(teacher.updated_at);
+          
+          if (cloudDate > localDate) {
+            // Cloud is newer, update local
+            await db.run(
+              'UPDATE teachers SET teacher_code = ?, role = ?, school_id = ?, approved = ?, email = ?, phone = ?, updated_at = ? WHERE id = ?',
+              [teacher.teacher_code, teacher.role, teacher.school_id, teacher.approved, teacher.email, teacher.phone, teacher.updated_at, teacher.id]
+            );
+          } else if (cloudDate < localDate) {
+            // Local is newer, track for upload in next sync
+            conflicts.push({
+              entity: 'teacher',
+              local: localTeacher,
+              cloud: teacher
+            });
+          }
         }
       }
       
@@ -568,9 +643,27 @@ class SupabaseService {
         
         if (!localStudent) {
           await db.run(
-            'INSERT INTO students (id, student_code, class_id, school_id) VALUES (?, ?, ?, ?)',
-            [student.id, student.student_code, student.class_id, student.school_id]
+            'INSERT INTO students (id, student_code, class_id, school_id, first_name, last_name, dob, gender, parent_phone, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [student.id, student.student_code, student.class_id, student.school_id, student.first_name, student.last_name, student.dob, student.gender, student.parent_phone, student.active, student.created_at, student.updated_at]
           );
+        } else {
+          const localDate = new Date(localStudent.updated_at);
+          const cloudDate = new Date(student.updated_at);
+          
+          if (cloudDate > localDate) {
+            // Cloud is newer, update local
+            await db.run(
+              'UPDATE students SET student_code = ?, class_id = ?, school_id = ?, first_name = ?, last_name = ?, dob = ?, gender = ?, parent_phone = ?, active = ?, updated_at = ? WHERE id = ?',
+              [student.student_code, student.class_id, student.school_id, student.first_name, student.last_name, student.dob, student.gender, student.parent_phone, student.active, student.updated_at, student.id]
+            );
+          } else if (cloudDate < localDate) {
+            // Local is newer, track for upload in next sync
+            conflicts.push({
+              entity: 'student',
+              local: localStudent,
+              cloud: student
+            });
+          }
         }
       }
       
@@ -595,7 +688,7 @@ class SupabaseService {
             [record.id, record.student_code, record.teacher_code, record.date, record.status, record.local_updated_at]
           );
         } else {
-          const localDate = new Date(localRecord.updated_at);
+          const localDate = new Date(localRecord.local_updated_at);
           const cloudDate = new Date(record.local_updated_at);
           
           if (cloudDate > localDate) {
@@ -1040,4 +1133,5 @@ class SupabaseService {
   }
 }
 
+export { supabase };
 export default SupabaseService;

@@ -1,5 +1,6 @@
 import School from '../models/School.js';
 import AuditLog from '../models/AuditLog.js';
+import ConflictResolver from '../services/conflictResolver.js';
 
 export const createSchool = async (req, res) => {
   try {
@@ -16,6 +17,11 @@ export const createSchool = async (req, res) => {
     }
     
     const school = await School.create({ name, plan_code });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('school', school);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -75,6 +81,11 @@ export const updateSchool = async (req, res) => {
     }
     
     const updatedSchool = await School.update(id, { name, plan_code });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('school', updatedSchool);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -105,6 +116,11 @@ export const deleteSchool = async (req, res) => {
     }
     
     await School.delete(id);
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('school', { id, deleted: true });
+    }
     
     // Log the action
     await AuditLog.log({

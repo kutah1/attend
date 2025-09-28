@@ -1,14 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { BarChart3, Calendar, Download, User } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Input } from '../ui/input';
-import reportService from '../../services/reportService';
-import classService from '../../services/classService';
-import studentService from '../../services/studentService';
 import { useAuthStore } from '../../store/authStore';
 import { toast } from 'sonner';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line } from 'recharts';
+import localReportService from '../../services/localReportService';
+import localClassService from '../../services/localClassService';
+import localStudentService from '../../services/localStudentService';
 
 const AttendanceReports = () => {
   const [selectedClass, setSelectedClass] = useState('');
@@ -24,78 +24,78 @@ const AttendanceReports = () => {
     to: new Date().toISOString().split('T')[0]
   });
 
+  const fetchClasses = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const classesData = await localClassService.getClassesBySchool(user.school_id);
+      setClasses(classesData);
+      if (classesData.length > 0) {
+        setSelectedClass(classesData[0].id);
+      }
+    } catch {
+      toast.error('Failed to fetch classes.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user.school_id]);
+
+  const fetchStudents = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const studentsData = await localStudentService.getStudentsBySchool(user.school_id);
+      setStudents(studentsData);
+      if (studentsData.length > 0) {
+        setSelectedStudent(studentsData[0].id);
+      }
+    } catch {
+      toast.error('Failed to fetch students.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user.school_id]);
+
+  const fetchClassReportData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const data = await localReportService.getClassReport(selectedClass, dateRange.from, dateRange.to);
+      setClassReportData(data);
+    } catch {
+      toast.error('Failed to fetch class report data.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [selectedClass, dateRange.from, dateRange.to]);
+
+  const fetchStudentReportData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const data = await localReportService.getStudentReport(selectedStudent);
+      setStudentReportData(data);
+    } catch {
+      toast.error('Failed to fetch student report data.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [selectedStudent]);
+
   useEffect(() => {
     if (user?.school_id) {
       fetchClasses();
       fetchStudents();
     }
-  }, [user]);
+  }, [user, fetchClasses, fetchStudents]);
 
   useEffect(() => {
     if (selectedClass) {
       fetchClassReportData();
     }
-  }, [selectedClass, dateRange]);
+  }, [selectedClass, dateRange, fetchClassReportData]);
 
   useEffect(() => {
     if (selectedStudent) {
       fetchStudentReportData();
     }
-  }, [selectedStudent]);
-
-  const fetchClasses = async () => {
-    setIsLoading(true);
-    try {
-      const classesData = await classService.getClassesBySchool(user.school_id);
-      setClasses(classesData);
-      if (classesData.length > 0) {
-        setSelectedClass(classesData[0].id);
-      }
-    } catch (error) {
-      toast.error('Failed to fetch classes.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchStudents = async () => {
-    setIsLoading(true);
-    try {
-      const studentsData = await studentService.getStudentsBySchool(user.school_id);
-      setStudents(studentsData);
-      if (studentsData.length > 0) {
-        setSelectedStudent(studentsData[0].id);
-      }
-    } catch (error) {
-      toast.error('Failed to fetch students.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchClassReportData = async () => {
-    setIsLoading(true);
-    try {
-      const data = await reportService.getClassReport(selectedClass, dateRange.from, dateRange.to);
-      setClassReportData(data);
-    } catch (error) {
-      toast.error('Failed to fetch class report data.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchStudentReportData = async () => {
-    setIsLoading(true);
-    try {
-      const data = await reportService.getStudentReport(selectedStudent);
-      setStudentReportData(data);
-    } catch (error) {
-      toast.error('Failed to fetch student report data.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  }, [selectedStudent, fetchStudentReportData]);
 
   return (
     <div className="space-y-6">

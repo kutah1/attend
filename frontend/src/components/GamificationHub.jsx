@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Trophy, Crown, Medal, Calendar, BarChart3, ChevronRight, Users, ArrowUp, 
   ArrowDown, Minus, TrendingUp, RefreshCw, Award, Star
@@ -7,10 +7,11 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
-import gamificationService from '../services/gamificationService';
-import classService from '../services/classService';
+
 import { useAuthStore } from '../store/authStore';
 import { toast } from 'sonner';
+import localGamificationService from '../services/localGamificationService';
+import localClassService from '../services/localClassService';
 
 // Class Attendance Chart Component
 const ClassAttendanceChart = ({ classData }) => {
@@ -128,23 +129,10 @@ const GamificationHub = () => {
   const [chartsLoading, setChartsLoading] = useState(false);
   const { user } = useAuthStore();
 
-  useEffect(() => {
-    if (user?.school_id) {
-      fetchLeaderboard();
-      fetchClasses();
-    }
-  }, [user]);
-
-  useEffect(() => {
-    if (selectedClassId) {
-      fetchClassCharts(selectedClassId, selectedPeriod);
-    }
-  }, [selectedClassId, selectedPeriod]);
-
-  const fetchLeaderboard = async () => {
+  const fetchLeaderboard = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await gamificationService.getTeacherLeaderboard(user.school_id);
+      const response = await localGamificationService.getTeacherLeaderboard(user.school_id);
       setLeaderboardData(response.leaderboard || []);
     } catch (err) {
       console.error('Error fetching leaderboard:', err);
@@ -152,11 +140,11 @@ const GamificationHub = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [user.school_id]);
 
-  const fetchClasses = async () => {
+  const fetchClasses = useCallback(async () => {
     try {
-      const classesData = await classService.getClassesBySchool(user.school_id);
+      const classesData = await localClassService.getClassesBySchool(user.school_id);
       setClasses(classesData);
       if (classesData.length > 0) {
         setSelectedClassId(classesData[0].id);
@@ -165,12 +153,36 @@ const GamificationHub = () => {
       console.error('Error fetching classes:', err);
       toast.error('Failed to load classes: ' + (err.response?.data?.error || err.message));
     }
-  };
+  }, [user.school_id]);
+
+  const fetchAchievements = useCallback(async () => {
+    try {
+      const achievementsData = await localGamificationService.getAchievements(user.school_id);
+      setAchievements(achievementsData);
+    } catch (err) {
+      console.error('Error fetching achievements:', err);
+      toast.error('Failed to load achievements: ' + (err.response?.data?.error || err.message));
+    }
+  }, [user.school_id]);
+
+  useEffect(() => {
+    if (user?.school_id) {
+      fetchLeaderboard();
+      fetchClasses();
+      fetchAchievements();
+    }
+  }, [user, fetchLeaderboard, fetchClasses, fetchAchievements]);
+
+  useEffect(() => {
+    if (selectedClassId) {
+      fetchClassCharts(selectedClassId, selectedPeriod);
+    }
+  }, [selectedClassId, selectedPeriod]);
 
   const fetchClassCharts = async (classId, period) => {
     try {
       setChartsLoading(true);
-      const chartsData = await gamificationService.getClassCharts(classId, period);
+      const chartsData = await localGamificationService.getClassCharts(classId, period);
       setClassCharts(prev => ({
         ...prev,
         [classId]: chartsData
@@ -193,44 +205,7 @@ const GamificationHub = () => {
 
   const userRank = getUserRank();
 
-  const mockAchievements = [
-    { 
-      id: 1,
-      title: 'Attendance Master',
-      icon: Calendar,
-      progress: 245,
-      maxProgress: 500,
-      description: 'Record attendance for 500 student days',
-      achieved: false
-    },
-    { 
-      id: 2,
-      title: 'Perfect Week',
-      icon: Award,
-      progress: 1,
-      maxProgress: 1,
-      description: '100% attendance for all your classes in a week',
-      achieved: true
-    },
-    { 
-      id: 3,
-      title: 'Consistent Teacher',
-      icon: RefreshCw,
-      progress: 10,
-      maxProgress: 30,
-      description: 'Submit attendance records for 30 days in a row',
-      achieved: false
-    },
-    { 
-      id: 4,
-      title: 'Report Expert',
-      icon: BarChart3,
-      progress: 5,
-      maxProgress: 5,
-      description: 'Generate 5 different attendance reports',
-      achieved: true
-    }
-  ];
+  const [achievements, setAchievements] = useState([]);
 
   const renderLeaderboard = () => {
     if (loading) {
@@ -475,7 +450,7 @@ const GamificationHub = () => {
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {mockAchievements.map(achievement => (
+                {achievements.map(achievement => (
                   <AchievementCard 
                     key={achievement.id} 
                     {...achievement}

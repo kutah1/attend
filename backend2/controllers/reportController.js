@@ -72,6 +72,23 @@ export const exportCsv = async (req, res) => {
   }
 };
 
+export const getDashboardSummary = async (req, res) => {
+  try {
+    const { school_id } = req.query;
+
+    if (!school_id) {
+      return res.status(400).json({ error: 'School ID is required' });
+    }
+
+    const summary = await ReportService.getDashboardSummary(school_id);
+
+    res.status(200).json(summary);
+  } catch (error) {
+    console.error('Error in getDashboardSummary:', error);
+    res.status(500).json({ error: error.message });
+  }
+};
+
 export const importCsv = async (req, res) => {
   try {
     const { school_id } = req.query;

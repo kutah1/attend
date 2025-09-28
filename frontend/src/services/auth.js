@@ -5,9 +5,7 @@
  * Replaces the mock authentication in the previous implementation.
  */
 
-import axios from 'axios';
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+import apiClient from './apiClient';
 
 /**
  * Authentication service for API interactions
@@ -21,24 +19,19 @@ const authService = {
    * @returns {Promise<Object>} - User data with token
    */
   login: async (credentials) => {
-    try {
-      // Convert email to username (teacher_code) for backend compatibility
-      const loginData = {
-        username: credentials.email, // Use email as teacher_code
-        password: credentials.password
-      };
-      const response = await axios.post(`${API_BASE_URL}/auth/login`, loginData);
-      
-      // Store the token in localStorage for subsequent requests
-      if (response.data.token) {
-        localStorage.setItem('auth_token', response.data.token);
-      }
-      
-      return response.data;
-    } catch (error) {
-      console.error('Login error:', error.response?.data || error.message);
-      throw error.response?.data || { message: 'Authentication failed' };
+    // Pass teacher_code directly
+    const loginData = {
+      username: credentials.username, // Use teacher_code directly
+      password: credentials.password
+    };
+    const response = await apiClient.post('/auth/login', loginData);
+    
+    // Store the token in localStorage for subsequent requests
+    if (response.data.token) {
+      localStorage.setItem('auth_token', response.data.token);
     }
+    
+    return response.data;
   },
 
   /**
@@ -54,13 +47,29 @@ const authService = {
    * @returns {Promise<Object>} - Registered teacher data
    */
   registerTeacher: async (userData) => {
-    try {
-      const response = await axios.post(`${API_BASE_URL}/teachers`, userData);
-      return response.data;
-    } catch (error) {
-      console.error('Registration error:', error.response?.data || error.message);
-      throw error.response?.data || { message: 'Registration failed' };
-    }
+    const response = await apiClient.post('/teachers', userData);
+    return response.data;
+  },
+
+  /**
+   * Sends a password reset request for the given email
+   * @param {string} email - User's email address
+   * @returns {Promise<Object>} - Response from the backend
+   */
+  forgotPassword: async (email) => {
+    const response = await apiClient.post('/auth/forgot-password', { email });
+    return response.data;
+  },
+
+  /**
+   * Resets the user's password using a reset token
+   * @param {string} token - Password reset token
+   * @param {string} newPassword - New password
+   * @returns {Promise<Object>} - Response from the backend
+   */
+  resetPassword: async (token, newPassword) => {
+    const response = await apiClient.post('/auth/reset-password', { token, newPassword });
+    return response.data;
   },
 
   /**

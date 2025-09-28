@@ -1,13 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { Plus, BookOpen, BarChart3 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../ui/dialog';
-import classService from '../../services/classService';
-import schoolService from '../../services/schoolService';
 import { toast } from 'sonner';
 import ClassGamificationCharts from '../ClassGamificationCharts';
+import localClassService from '../../services/localClassService';
+import localSchoolService from '../../services/localSchoolService';
 
 const ClassManagement = () => {
   const [classes, setClasses] = useState([]);
@@ -17,47 +17,47 @@ const ClassManagement = () => {
   const [selectedClass, setSelectedClass] = useState(null);
   const { register, handleSubmit, reset, formState: { errors } } = useForm();
 
-  useEffect(() => {
-    fetchSchools();
-  }, []);
-
-  const fetchClasses = async (schoolId) => {
+  const fetchClasses = useCallback(async (schoolId) => {
     if (!schoolId) return;
     setIsLoading(true);
     try {
-      const classesData = await classService.getClassesBySchool(schoolId);
+      const classesData = await localClassService.getClassesBySchool(schoolId);
       setClasses(classesData);
-    } catch (error) {
+    } catch {
       toast.error('Failed to fetch classes.');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
-  const fetchSchools = async () => {
+  const fetchSchools = useCallback(async () => {
     setIsLoading(true);
     try {
-      const schoolsData = await schoolService.getAllSchools();
+      const schoolsData = await localSchoolService.getAllSchools();
       setSchools(schoolsData);
       if (schoolsData.length > 0) {
         fetchClasses(schoolsData[0].id);
       }
-    } catch (error) {
+    } catch {
       toast.error('Failed to fetch schools.');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [fetchClasses]);
+
+  useEffect(() => {
+    fetchSchools();
+  }, [fetchSchools]);
 
   const onSubmit = async (data) => {
     setIsLoading(true);
     try {
-      await classService.createClass(data);
+      await localClassService.createClass(data);
       toast.success('Class created successfully!');
       fetchClasses(data.school_id);
       setIsDialogOpen(false);
       reset();
-    } catch (error) {
+    } catch {
       toast.error('Failed to create class.');
     } finally {
       setIsLoading(false);

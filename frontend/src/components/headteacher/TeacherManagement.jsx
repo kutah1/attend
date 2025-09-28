@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { GraduationCap, Plus, Search, Filter, Edit3, Trash2, Mail, Phone, Check, X } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -7,9 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../ui/dialog';
-import teacherService from '../../services/teacherService';
 import { useAuthStore } from '../../store/authStore';
 import { toast } from 'sonner';
+import localTeacherService from '../../services/localTeacherService';
 
 const AddTeacherForm = ({ onClose, onSubmit, schoolId, isSubmitting }) => {
   const { register, handleSubmit, reset, setError, watch, formState: { errors } } = useForm();
@@ -252,16 +252,10 @@ const TeacherManagement = () => {
   const [selectedRole, setSelectedRole] = useState('all');
   const { user } = useAuthStore();
 
-  useEffect(() => {
-    if (user?.school_id) {
-      fetchTeachers();
-    }
-  }, [user]);
-
-  const fetchTeachers = async () => {
+  const fetchTeachers = useCallback(async () => {
     setIsLoading(true);
     try {
-      const teachersData = await teacherService.getTeachersBySchool(user.school_id);
+      const teachersData = await localTeacherService.getTeachersBySchool(user.school_id);
       setTeachers(teachersData);
     } catch (error) {
       console.error('Error fetching teachers:', error);
@@ -269,12 +263,18 @@ const TeacherManagement = () => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user.school_id]);
+
+  useEffect(() => {
+    if (user?.school_id) {
+      fetchTeachers();
+    }
+  }, [user, fetchTeachers]);
 
   const handleAddTeacher = async (data) => {
     setIsSubmitting(true);
     try {
-      await teacherService.registerTeacher(data);
+      await localTeacherService.registerTeacher(data);
       toast.success('Teacher registered successfully!');
       fetchTeachers();
       setIsAddingTeacher(false);
@@ -291,7 +291,7 @@ const TeacherManagement = () => {
 
   const handleApproveTeacher = async (teacherId) => {
     try {
-      await teacherService.approveTeacher(teacherId);
+      await localTeacherService.approveTeacher(teacherId);
       toast.success('Teacher approved successfully!');
       fetchTeachers();
     } catch (error) {
@@ -303,7 +303,7 @@ const TeacherManagement = () => {
   const handleDeleteTeacher = async (teacherId, teacherName) => {
     if (confirm(`Are you sure you want to delete teacher ${teacherName}?`)) {
       try {
-        await teacherService.deleteTeacher(teacherId);
+        await localTeacherService.deleteTeacher(teacherId);
         toast.success('Teacher deleted successfully!');
         fetchTeachers();
       } catch (error) {

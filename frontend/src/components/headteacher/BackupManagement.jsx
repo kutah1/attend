@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Upload, Download, Cloud, CloudOff, RefreshCw, 
   AlertTriangle, CheckCircle, FileUp, FileDown, CloudRain
@@ -6,11 +6,11 @@ import {
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Badge } from '../ui/badge';
-import backupService from '../../services/backupService';
-import classService from '../../services/classService';
-import syncService from '../../services/syncService';
 import { useAuthStore } from '../../store/authStore';
 import { toast } from 'sonner';
+import localClassService from '../../services/localClassService';
+import localBackupService from '../../services/localBackupService';
+import syncWorker from '../../services/syncWorker';
 
 const BackupManagement = () => {
   const [classes, setClasses] = useState([]);
@@ -20,35 +20,34 @@ const BackupManagement = () => {
   const [syncStatus, setSyncStatus] = useState(null);
   const [isSyncLoading, setIsSyncLoading] = useState(false);
   const [isPushing, setIsPushing] = useState(false);
-  const [isPulling, setIsPulling] = useState(false);
   const { user } = useAuthStore();
+
+  const fetchClasses = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const classesData = await localClassService.getClassesBySchool(user.school_id);
+      setClasses(classesData);
+      if (classesData.length > 0) {
+        setSelectedClass(classesData[0].id);
+      }
+    } catch {
+      toast.error('Failed to fetch classes.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user.school_id]);
 
   useEffect(() => {
     if (user?.school_id) {
       fetchClasses();
       checkSyncStatus();
     }
-  }, [user]);
-
-  const fetchClasses = async () => {
-    setIsLoading(true);
-    try {
-      const classesData = await classService.getClassesBySchool(user.school_id);
-      setClasses(classesData);
-      if (classesData.length > 0) {
-        setSelectedClass(classesData[0].id);
-      }
-    } catch (error) {
-      toast.error('Failed to fetch classes.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  }, [user, fetchClasses]);
 
   const checkSyncStatus = async () => {
     setIsSyncLoading(true);
     try {
-      const status = await syncService.getSyncStatus();
+      const status = await syncWorker.getStatus();
       setSyncStatus(status);
     } catch (error) {
       console.error('Error checking sync status:', error);
@@ -61,63 +60,28 @@ const BackupManagement = () => {
   const handlePushToCloud = async () => {
     setIsPushing(true);
     try {
-      const result = await syncService.pushToCloud();
-      if (result.success) {
-        toast.success(`Successfully pushed ${result.synced} items to cloud`);
+      // syncWorker.sync() performs a full sync (push and pull)
+      const success = await syncWorker.sync();
+      if (success) {
+        toast.success(`Synchronization completed successfully.`);
       } else {
-        toast.warning(`Sync completed with ${result.failed || 0} failures. ${result.synced || 0} items synced successfully.`);
+        toast.warning(`Synchronization completed with some issues.`);
       }
       checkSyncStatus();
     } catch (error) {
       console.error('Error pushing to cloud:', error);
-      toast.error('Failed to sync to cloud: ' + (error.response?.data?.error || error.message));
+      toast.error('Failed to sync to cloud: ' + (error.message));
     } finally {
       setIsPushing(false);
     }
   };
 
-  const handlePullFromCloud = async () => {
-    setIsPulling(true);
-    try {
-      const result = await syncService.pullFromCloud();
-      if (result.conflicts) {
-        toast.warning(`Sync completed with ${result.conflicts} conflicts. They have been automatically resolved.`);
-      } else {
-        toast.success('Successfully pulled updates from cloud');
-      }
-      checkSyncStatus();
-    } catch (error) {
-      console.error('Error pulling from cloud:', error);
-      toast.error('Failed to pull from cloud: ' + (error.response?.data?.error || error.message));
-    } finally {
-      setIsPulling(false);
-    }
-  };
 
-  const handleFullSync = async () => {
-    setIsPushing(true);
-    setIsPulling(true);
-    try {
-      const result = await syncService.fullSync();
-      if (result.success) {
-        toast.success('Full synchronization completed successfully');
-      } else {
-        toast.warning('Full synchronization completed with some issues');
-      }
-      checkSyncStatus();
-    } catch (error) {
-      console.error('Error during full sync:', error);
-      toast.error('Full sync failed: ' + (error.response?.data?.error || error.message));
-    } finally {
-      setIsPushing(false);
-      setIsPulling(false);
-    }
-  };
 
   const handleGenerateBackup = async () => {
     setIsLoading(true);
     try {
-      const blob = await backupService.generateCsvBackup(selectedClass);
+      const blob = await localBackupService.generateCsvBackup(selectedClass);
       const url = window.URL.createObjectURL(new Blob([blob]));
       const link = document.createElement('a');
       link.href = url;
@@ -126,7 +90,7 @@ const BackupManagement = () => {
       link.click();
       link.parentNode.removeChild(link);
       toast.success('Backup generated successfully!');
-    } catch (error) {
+    } catch {
       toast.error('Failed to generate backup.');
     } finally {
       setIsLoading(false);
@@ -148,11 +112,11 @@ const BackupManagement = () => {
       const reader = new FileReader();
       reader.onload = async (e) => {
         const csvContent = e.target.result;
-        await backupService.restoreBackup({ csv: csvContent, school_id: user.school_id });
+        await localBackupService.restoreBackup({ csv: csvContent, school_id: user.school_id });
         toast.success('Backup restored successfully!');
       };
       reader.readAsText(selectedFile);
-    } catch (error) {
+    } catch {
       toast.error('Failed to restore backup.');
     } finally {
       setIsLoading(false);
@@ -225,7 +189,7 @@ const BackupManagement = () => {
           </div>
         )}
         
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <Button 
             onClick={handlePushToCloud}
             disabled={!syncStatus.cloud?.available || isPushing}
@@ -234,44 +198,6 @@ const BackupManagement = () => {
             {isPushing ? (
               <>
                 <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                Pushing...
-              </>
-            ) : (
-              <>
-                <Upload className="h-4 w-4 mr-2" />
-                Push to Cloud
-              </>
-            )}
-          </Button>
-          
-          <Button 
-            onClick={handlePullFromCloud}
-            disabled={!syncStatus.cloud?.available || isPulling}
-            variant="outline"
-            className="flex items-center justify-center"
-          >
-            {isPulling ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-600 mr-2"></div>
-                Pulling...
-              </>
-            ) : (
-              <>
-                <Download className="h-4 w-4 mr-2" />
-                Pull from Cloud
-              </>
-            )}
-          </Button>
-          
-          <Button 
-            onClick={handleFullSync}
-            disabled={!syncStatus.cloud?.available || isPushing || isPulling}
-            variant="secondary"
-            className="flex items-center justify-center"
-          >
-            {(isPushing || isPulling) ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-gray-600 mr-2"></div>
                 Syncing...
               </>
             ) : (

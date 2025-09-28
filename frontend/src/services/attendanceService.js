@@ -5,23 +5,16 @@
  */
 
 import apiClient from './apiClient';
+import dbService, { STORES } from './dbService';
 
 const attendanceService = {
-  /**
-   * Mark attendance for a single student
-   * @param {Object} attendanceData - Attendance data
-   * @param {string} attendanceData.student_code - Student code
-   * @param {string} attendanceData.teacher_code - Teacher code
-   * @param {string} attendanceData.date - Date in YYYY-MM-DD format
-   * @param {string} attendanceData.status - Status (present, absent, late)
-   * @returns {Promise<Object>} Attendance record
-   */
   markAttendance: async (attendanceData) => {
     try {
-      const response = await apiClient.post('/attendance/mark', attendanceData);
-      return response.data;
+      // Add to local IndexedDB
+      const id = await dbService.add(STORES.ATTENDANCE, attendanceData);
+      return { id, ...attendanceData }; // Return the added item with its local ID
     } catch (error) {
-      console.error('Error marking attendance:', error);
+      console.error('Error marking attendance locally:', error);
       throw error;
     }
   },
@@ -34,19 +27,16 @@ const attendanceService = {
    * @param {string} schoolId - School ID
    * @returns {Promise<Array>} Array of attendance records
    */
-  markBulkAttendance: async (records, teacher_code, date, school_id, class_id) => {
+  markBulkAttendance: async (attendanceRecords) => {
     try {
-      const response = await apiClient.post('/attendance/mark/bulk', {
-        records,
-        date,
-        class_id,
-        school_id, // Added school_id to request
-        teacher_code, // Added teacher_code to request
-        local_updated_at: new Date().toISOString()
-      });
-      return response.data;
+      const results = [];
+      for (const record of attendanceRecords) {
+        const id = await dbService.add(STORES.ATTENDANCE, record);
+        results.push({ id, ...record, status: 'success' }); // Assuming local add is always success
+      }
+      return results;
     } catch (error) {
-      console.error('Error marking bulk attendance:', error);
+      console.error('Error marking bulk attendance locally:', error);
       throw error;
     }
   },
@@ -57,12 +47,17 @@ const attendanceService = {
    * @param {string} date - Date in YYYY-MM-DD format
    * @returns {Promise<Array>} Array of attendance records
    */
-  getClassAttendance: async (classId, date) => {
+  getAttendanceByDate: async (schoolId, classId, date) => {
     try {
-      const response = await apiClient.get(`/attendance?class_id=${classId}&date=${date}`);
-      return response.data;
+      // Query local IndexedDB by date
+      const attendanceRecords = await dbService.queryByIndex(STORES.ATTENDANCE, 'date', date);
+      
+      // Further filter by schoolId and classId if necessary, as IndexedDB index might not cover all
+      return attendanceRecords.filter(record => 
+        record.school_id === schoolId && record.class_id === classId
+      );
     } catch (error) {
-      console.error(`Error fetching attendance for class ${classId} on ${date}:`, error);
+      console.error('Error fetching attendance by date from local DB:', error);
       throw error;
     }
   },
@@ -75,22 +70,15 @@ const attendanceService = {
    * @param {string} options.to - End date in YYYY-MM-DD format
    * @returns {Promise<Array>} Array of attendance records
    */
-  getStudentAttendance: async (studentId, options = {}) => {
+  getAttendanceByStudent: async (schoolId, studentCode) => {
     try {
-      let url = `/attendance?student_id=${studentId}`;
+      // Query local IndexedDB by student_code
+      const attendanceRecords = await dbService.queryByIndex(STORES.ATTENDANCE, 'student_code', studentCode);
       
-      if (options.from) {
-        url += `&from=${options.from}`;
-      }
-      
-      if (options.to) {
-        url += `&to=${options.to}`;
-      }
-      
-      const response = await apiClient.get(url);
-      return response.data;
+      // Further filter by schoolId if necessary
+      return attendanceRecords.filter(record => record.school_id === schoolId);
     } catch (error) {
-      console.error(`Error fetching attendance for student ${studentId}:`, error);
+      console.error('Error fetching attendance by student from local DB:', error);
       throw error;
     }
   },

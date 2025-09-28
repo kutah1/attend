@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { format } from 'date-fns';
 import { CalendarIcon, CheckCircle, XCircle, Clock, Save, Download } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Badge } from '../ui/badge';
-import attendanceService from '../../services/attendanceService';
-import studentService from '../../services/studentService';
 import { useAuthStore } from '../../store/authStore';
 import { toast } from 'sonner';
+import localStudentService from '../../services/localStudentService';
+import localAttendanceService from '../../services/localAttendanceService';
+import attendanceService from '../../services/attendanceService';
 
 const AttendanceMarking = ({ classId }) => {
   const [students, setStudents] = useState([]);
@@ -18,21 +19,15 @@ const AttendanceMarking = ({ classId }) => {
   const [existingAttendance, setExistingAttendance] = useState({});
   const { user } = useAuthStore();
 
-  useEffect(() => {
-    if (classId) {
-      fetchStudentsAndAttendance();
-    }
-  }, [classId, attendanceDate]);
-
-  const fetchStudentsAndAttendance = async () => {
+  const fetchStudentsAndAttendance = useCallback(async () => {
     setIsLoading(true);
     try {
-      // Fetch students in the class
-      const studentsData = await studentService.getStudentsByClass(classId);
+      // Fetch students in the class using local service
+      const studentsData = await localStudentService.getStudentsByClass(classId);
       setStudents(studentsData);
       
-      // Fetch existing attendance records for the date
-      const attendanceData = await attendanceService.getClassAttendance(classId, attendanceDate);
+      // Fetch existing attendance records for the date using local service
+      const attendanceData = await localAttendanceService.getClassAttendance(classId, attendanceDate);
       
       // Convert attendance data to a lookup object by student code
       const attendanceLookup = {};
@@ -53,7 +48,13 @@ const AttendanceMarking = ({ classId }) => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [classId, attendanceDate]);
+
+  useEffect(() => {
+    if (classId) {
+      fetchStudentsAndAttendance();
+    }
+  }, [classId, attendanceDate, fetchStudentsAndAttendance]);
 
   const handleAttendanceChange = (studentCode, status) => {
     setAttendanceRecords(prev => ({
@@ -133,15 +134,6 @@ const AttendanceMarking = ({ classId }) => {
       case 'absent': return 'bg-red-100 text-red-800 border-red-300';
       case 'late': return 'bg-amber-100 text-amber-800 border-amber-300';
       default: return 'bg-gray-100 text-gray-800 border-gray-300';
-    }
-  };
-
-  const getStatusIcon = (status) => {
-    switch (status) {
-      case 'present': return <CheckCircle className="h-4 w-4 text-green-600" />;
-      case 'absent': return <XCircle className="h-4 w-4 text-red-600" />;
-      case 'late': return <Clock className="h-4 w-4 text-amber-600" />;
-      default: return null;
     }
   };
 

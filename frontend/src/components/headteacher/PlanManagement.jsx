@@ -1,13 +1,13 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Badge } from '../ui/badge';
-import adminService from '../../services/adminService';
-import schoolService from '../../services/schoolService';
 import { useAuthStore } from '../../store/authStore';
 import { toast } from 'sonner';
 import { Check, AlertCircle, Lock, Unlock, TrendingUp, Zap, Clock, Shield, Database } from 'lucide-react';
+import localAdminService from '../../services/localAdminService';
+import localSchoolService from '../../services/localSchoolService';
 
 const PlanManagement = () => {
   const [school, setSchool] = useState(null);
@@ -18,22 +18,12 @@ const PlanManagement = () => {
   const [isPlanUpdating, setIsPlanUpdating] = useState(false);
   const { user } = useAuthStore();
 
-  useEffect(() => {
-    if (!user?.school_id) {
-      console.error('No school ID found in user object:', user);
-      toast.error('You need to be associated with a school to manage plans');
-      return;
-    }
-    fetchSchoolData();
-    fetchAvailablePlans();
-  }, [user]);
-
-  const fetchSchoolData = async () => {
+  const fetchSchoolData = useCallback(async () => {
     setIsLoading(true);
     try {
       const [schoolData, planData] = await Promise.all([
-        schoolService.getSchoolById(user.school_id),
-        adminService.getSchoolPlanInfo(user.school_id)
+        localSchoolService.getSchoolById(user.school_id),
+        localAdminService.getSchoolPlanInfo(user.school_id)
       ]);
       setSchool(schoolData);
       setPlanInfo(planData);
@@ -43,12 +33,12 @@ const PlanManagement = () => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user.school_id]);
 
-  const fetchAvailablePlans = async () => {
+  const fetchAvailablePlans = useCallback(async () => {
     setIsPlansLoading(true);
     try {
-      const plans = await adminService.getAvailablePlans();
+      const plans = await localAdminService.getAvailablePlans();
       setAvailablePlans(plans);
     } catch (error) {
       console.error('Error fetching available plans:', error);
@@ -56,12 +46,22 @@ const PlanManagement = () => {
     } finally {
       setIsPlansLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!user?.school_id) {
+      console.error('No school ID found in user object:', user);
+      toast.error('You need to be associated with a school to manage plans');
+      return;
+    }
+    fetchSchoolData();
+    fetchAvailablePlans();
+  }, [user, fetchSchoolData, fetchAvailablePlans]);
 
   const handleUpdatePlan = async (planCode) => {
     setIsPlanUpdating(true);
     try {
-      await adminService.updateSchoolPlan(user.school_id, planCode);
+      await localAdminService.updateSchoolPlan(user.school_id, planCode);
       toast.success(`School plan updated successfully to ${planCode.toUpperCase()}!`);
       // Refresh data after update
       fetchSchoolData();

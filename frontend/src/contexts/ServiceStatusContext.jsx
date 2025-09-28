@@ -4,15 +4,15 @@
  * Context provider for service and API status information across the app
  */
 
-import React, { createContext, useState, useEffect, useCallback, useContext } from 'react';
+import React, { createContext, useState, useEffect, useCallback } from 'react';
 import apiClient from '../services/apiClient';
+import { toast } from 'sonner';
 import { useSyncStatus } from '../services/useSyncStatus';
-import { toast } from 'react-toastify';
+
 
 // Create context
 const ServiceStatusContext = createContext(null);
 
-// Provider component
 export const ServiceStatusProvider = ({ children }) => {
   const [apiStatus, setApiStatus] = useState({
     isChecking: false,
@@ -103,15 +103,6 @@ export const ServiceStatusProvider = ({ children }) => {
       {children}
     </ServiceStatusContext.Provider>
   );
-};
-
-// Custom hook to use the context
-export const useServiceStatus = () => {
-  const context = useContext(ServiceStatusContext);
-  if (!context) {
-    throw new Error('useServiceStatus must be used within a ServiceStatusProvider');
-  }
-  return context;
 };
 
 export default ServiceStatusContext;

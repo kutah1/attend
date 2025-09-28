@@ -30,8 +30,7 @@ class Attendance {
         [attendanceData.student_code, attendanceData.date, attendanceData.school_id]
       );
       
-      // Add timestamps for conflict resolution
-      attendanceData.local_updated_at = new Date().toISOString();
+
       
       let resultRecord;
 

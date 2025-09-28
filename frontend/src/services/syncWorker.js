@@ -7,7 +7,7 @@
 
 import dbService, { STORES } from './dbService';
 import syncService from './syncService';
-import { toast } from 'react-toastify';
+import { toast } from 'sonner';
 
 // Constants for sync operations
 const SYNC_INTERVAL = 60000; // 1 minute
@@ -345,7 +345,24 @@ const handleCreateOperation = async (entity, data) => {
     data
   };
   
-  await syncService.pushItemToCloud(payload);
+  const serverResponse = await syncService.pushItemToCloud(payload);
+  
+  // Assuming serverResponse contains the server-generated ID
+  if (serverResponse && serverResponse.result && serverResponse.result.id) {
+    // Delete the temporary local record
+    await dbService.delete(entity, data.id, false);
+    
+    // Add the server-generated record to the local DB
+    await dbService.add(
+      entity,
+      {
+        ...data,
+        id: serverResponse.result.id, // Use server-generated ID
+        synced: true
+      },
+      false // Do not add to sync queue again
+    );
+  }
 };
 
 /**

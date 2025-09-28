@@ -5,6 +5,7 @@ import { getDbConnection } from '../config/db.js';
 import bcrypt from 'bcrypt';
 import { v4 as uuidv4 } from 'uuid';
 import UsageCounterService from '../services/usageCounterService.js';
+import ConflictResolver from '../services/conflictResolver.js';
 
 export const registerTeacher = async (req, res) => {
   try {
@@ -77,6 +78,11 @@ export const registerTeacher = async (req, res) => {
         department,
         password_hash: passwordHash // Pass the hashed password
       });
+
+      // Sync to Supabase
+      if (req.isSupabaseAvailable) {
+        await ConflictResolver.syncToCloud('teacher', teacher);
+      }
       
       // Log the action
       await AuditLog.log({
@@ -184,6 +190,11 @@ export const approveTeacher = async (req, res) => {
     // For simplicity in this MVP, we'll just assume it's a headteacher
     
     const approvedTeacher = await Teacher.approve(id);
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('teacher', approvedTeacher);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -215,6 +226,11 @@ export const updateTeacher = async (req, res) => {
     }
     
     const updatedTeacher = await Teacher.update(id, { full_name, email, phone, department });
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('teacher', updatedTeacher);
+    }
     
     // Log the action
     await AuditLog.log({
@@ -245,6 +261,11 @@ export const deleteTeacher = async (req, res) => {
     }
     
     await Teacher.delete(id);
+
+    // Sync to Supabase
+    if (req.isSupabaseAvailable) {
+      await ConflictResolver.syncToCloud('teacher', { id, deleted: true });
+    }
     
     // Log the action
     await AuditLog.log({

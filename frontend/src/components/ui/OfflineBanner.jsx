@@ -6,7 +6,7 @@
 
 import React from 'react';
 import { FiWifiOff, FiRefreshCw } from 'react-icons/fi';
-import { useServiceStatus } from '../../contexts/ServiceStatusContext';
+import { useServiceStatus } from '../../hooks/useServiceStatus';
 import ThemeToggle from './ThemeToggle';
 
 const OfflineBanner = () => {

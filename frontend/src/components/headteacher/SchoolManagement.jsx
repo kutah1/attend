@@ -1,12 +1,12 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { Plus, School } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../ui/dialog';
-import schoolService from '../../services/schoolService';
 import { toast } from 'sonner';
+import localSchoolService from '../../services/localSchoolService';
 
 const SchoolManagement = () => {
   const [schools, setSchools] = useState([]);
@@ -14,31 +14,31 @@ const SchoolManagement = () => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const { register, handleSubmit, reset, formState: { errors } } = useForm();
 
-  useEffect(() => {
-    fetchSchools();
-  }, []);
-
-  const fetchSchools = async () => {
+  const fetchSchools = useCallback(async () => {
     setIsLoading(true);
     try {
-      const schoolsData = await schoolService.getAllSchools();
+      const schoolsData = await localSchoolService.getAllSchools();
       setSchools(schoolsData);
-    } catch (error) {
+    } catch {
       toast.error('Failed to fetch schools.');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchSchools();
+  }, [fetchSchools]);
 
   const onSubmit = async (data) => {
     setIsLoading(true);
     try {
-      await schoolService.createSchool(data);
+      await localSchoolService.createSchool(data);
       toast.success('School created successfully!');
       fetchSchools();
       setIsDialogOpen(false);
       reset();
-    } catch (error) {
+    } catch {
       toast.error('Failed to create school.');
     } finally {
       setIsLoading(false);

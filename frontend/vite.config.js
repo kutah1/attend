@@ -7,6 +7,11 @@ export default defineConfig({
     tailwindcss(),
     react(),
   ],
+  resolve: {
+    alias: {
+      stream: 'stream-browserify',
+    },
+  },
   server: {
     proxy: {
       '/api': {

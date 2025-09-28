@@ -7,8 +7,8 @@
  */
 
 import dbService, { STORES } from './dbService';
-import studentService from './studentService';
-import { toast } from 'react-toastify';
+
+import { toast } from 'sonner';
 
 const localStudentService = {
   /**
@@ -18,48 +18,6 @@ const localStudentService = {
    */
   getStudentsByClass: async (classId) => {
     try {
-      // Try to get from server first
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverStudents = await studentService.getStudentsByClass(classId);
-          
-          // Update local cache
-          for (const student of serverStudents) {
-            // Check if student exists locally
-            const localStudent = await dbService.getById(STORES.STUDENTS, student.id);
-            
-            if (!localStudent) {
-              // Add to local DB
-              await dbService.add(
-                STORES.STUDENTS, 
-                {
-                  ...student,
-                  synced: true
-                }, 
-                false
-              );
-            } else {
-              // Update local record
-              await dbService.put(
-                STORES.STUDENTS,
-                {
-                  ...localStudent,
-                  ...student,
-                  synced: true
-                },
-                false
-              );
-            }
-          }
-          
-          return serverStudents;
-        }
-      } catch (serverError) {
-        console.log('Failed to fetch students from server. Using local data.', serverError);
-        // Fall back to local cache
-      }
-      
       // Get from local IndexedDB
       const localStudents = await dbService.queryByIndex(
         STORES.STUDENTS, 
@@ -82,48 +40,6 @@ const localStudentService = {
    */
   getStudentsBySchool: async (schoolId) => {
     try {
-      // Try to get from server first
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverStudents = await studentService.getStudentsBySchool(schoolId);
-          
-          // Update local cache
-          for (const student of serverStudents) {
-            // Check if student exists locally
-            const localStudent = await dbService.getById(STORES.STUDENTS, student.id);
-            
-            if (!localStudent) {
-              // Add to local DB
-              await dbService.add(
-                STORES.STUDENTS, 
-                {
-                  ...student,
-                  synced: true
-                }, 
-                false
-              );
-            } else {
-              // Update local record
-              await dbService.put(
-                STORES.STUDENTS,
-                {
-                  ...localStudent,
-                  ...student,
-                  synced: true
-                },
-                false
-              );
-            }
-          }
-          
-          return serverStudents;
-        }
-      } catch (serverError) {
-        console.log('Failed to fetch students from server. Using local data.', serverError);
-        // Fall back to local cache
-      }
-      
       // Get from local IndexedDB
       const localStudents = await dbService.queryByIndex(
         STORES.STUDENTS, 
@@ -146,45 +62,6 @@ const localStudentService = {
    */
   getStudentById: async (studentId) => {
     try {
-      // Try to get from server first
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverStudent = await studentService.getStudentById(studentId);
-          
-          // Update local cache
-          const localStudent = await dbService.getById(STORES.STUDENTS, studentId);
-          
-          if (!localStudent) {
-            // Add to local DB
-            await dbService.add(
-              STORES.STUDENTS, 
-              {
-                ...serverStudent,
-                synced: true
-              }, 
-              false
-            );
-          } else {
-            // Update local record
-            await dbService.put(
-              STORES.STUDENTS,
-              {
-                ...localStudent,
-                ...serverStudent,
-                synced: true
-              },
-              false
-            );
-          }
-          
-          return serverStudent;
-        }
-      } catch (serverError) {
-        console.log(`Failed to fetch student ${studentId} from server. Using local data.`, serverError);
-        // Fall back to local cache
-      }
-      
       // Get from local IndexedDB
       const localStudent = await dbService.getById(STORES.STUDENTS, studentId);
       
@@ -215,35 +92,6 @@ const localStudentService = {
       };
       
       const id = await dbService.add(STORES.STUDENTS, localStudent);
-      
-      // Try to sync with server if online
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverStudent = await studentService.addStudent(studentData);
-          
-          // Update local record with server data
-          await dbService.put(
-            STORES.STUDENTS,
-            {
-              ...localStudent,
-              ...serverStudent,
-              id: serverStudent.id, // Use server-generated ID
-              synced: true
-            },
-            false
-          );
-          
-          // Delete the temporary local record
-          await dbService.delete(STORES.STUDENTS, id, false);
-          
-          return serverStudent;
-        }
-      } catch (syncError) {
-        console.log('Failed to sync new student with server. Will sync later.', syncError);
-        toast.warning('Student saved locally. Will sync when connected.');
-        // We don't throw here since local storage was successful
-      }
       
       return { ...localStudent, id };
     } catch (error) {
@@ -277,31 +125,6 @@ const localStudentService = {
       };
       
       await dbService.put(STORES.STUDENTS, updatedStudent);
-      
-      // Try to sync with server if online
-      try {
-        const isOnline = navigator.onLine;
-        if (isOnline) {
-          const serverStudent = await studentService.updateStudent(studentId, studentData);
-          
-          // Update local record with server data
-          await dbService.put(
-            STORES.STUDENTS,
-            {
-              ...updatedStudent,
-              ...serverStudent,
-              synced: true
-            },
-            false
-          );
-          
-          return serverStudent;
-        }
-      } catch (syncError) {
-        console.log('Failed to sync updated student with server. Will sync later.', syncError);
-        toast.warning('Student updated locally. Will sync when connected.');
-        // We don't throw here since local storage was successful
-      }
       
       return updatedStudent;
     } catch (error) {

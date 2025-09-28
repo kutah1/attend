@@ -21,6 +21,15 @@ const reportService = {
       throw error;
     }
   },
+  getDashboardSummary: async (schoolId) => {
+    try {
+      const response = await apiClient.get(`/reports/dashboard-summary?school_id=${schoolId}`);
+      return response.data;
+    } catch (error) {
+      console.error(`Error fetching dashboard summary for school ${schoolId}:`, error);
+      throw error;
+    }
+  },
 };
 
 export default reportService;

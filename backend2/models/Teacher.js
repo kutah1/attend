@@ -54,8 +54,8 @@ class Teacher {
           [
             id, 
             teacherCode, 
-            teacherData.role || 'teacher', 
-            teacherData.school_id, 
+            teacherData.role || 'teacher',
+            teacherData.school_id,
             false,
             teacherData.full_name || null,
             teacherData.email || null,
@@ -171,6 +171,28 @@ class Teacher {
     } catch (error) {
       console.error('Error deleting teacher:', error);
       throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async updateResetToken(id, resetToken, resetTokenExpires) {
+    const db = await getDbConnection();
+    try {
+      await db.run(
+        'UPDATE teachers SET reset_token = ?, reset_token_expires = ? WHERE id = ?',
+        [resetToken, resetTokenExpires, id]
+      );
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async findByResetToken(resetToken) {
+    const db = await getDbConnection();
+    try {
+      const teacher = await db.get('SELECT * FROM teachers WHERE reset_token = ?', [resetToken]);
+      return teacher;
     } finally {
       await db.close();
     }

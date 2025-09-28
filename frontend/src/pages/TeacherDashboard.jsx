@@ -25,7 +25,7 @@ const TeacherDashboard = () => {
         try {
           const classesData = await classService.getClassesBySchool(user.school_id);
           setClasses(classesData);
-        } catch (error) {
+        } catch {
           toast.error('Failed to fetch classes.');
         }
       }

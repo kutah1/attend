@@ -58,6 +58,22 @@ The application follows a clear separation of concerns:
 *   **Models (`models/`)**: Define the data structures and provide an interface for interacting with the local SQLite database (e.g., `Attendance.js`, `Student.js`, `Teacher.js`).
 *   **Services (`services/`)**: Encapsulate complex business logic and integrations with external systems (e.g., `supabaseService.js`, `ReportService.js`, `GamificationService.js`).
 
+### Essential Folder Structure
+To further clarify the project's organization, here's a breakdown of the essential directories:
+
+```
+.
+├── config/             # Database connection and migration scripts
+├── controllers/        # Contains the core business logic for handling API requests
+├── errors/             # Custom error definitions for consistent error handling
+├── middleware/         # Intercepts requests for authentication, authorization, and other cross-cutting concerns
+├── models/             # Defines data structures and methods for interacting with the local SQLite database
+├── routes/             # Maps URL paths to controller functions, defining the API endpoints
+├── services/           # Encapsulates complex business logic, external integrations, and utility functions
+├── tests/              # Houses all unit and integration tests for the application
+└── ...                 # Other project-level files (e.g., .env, package.json, main app files)
+```
+
 ## Phase 3: Core Functionalities
 
 ### Authentication and Authorization

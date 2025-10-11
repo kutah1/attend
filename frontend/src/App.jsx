@@ -1,123 +1,59 @@
 import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
-
-import { ThemeProvider } from 'next-themes';
-import { useAuthStore } from './store/authStore';
-
-// Import components
-import ProtectedRoute from './components/ProtectedRoute';
-import OfflineBanner from './components/ui/OfflineBanner';
-
-// Development tools (only included in dev environment)
-const isDev = import.meta.env.DEV;
-const BackendConnectionTest = isDev 
-  ? React.lazy(() => import('./components/dev/BackendConnectionTest'))
-  : null;
-
-// Import pages
-import LoginPage from './pages/LoginPage';
-import ForgotPasswordPage from './pages/ForgotPasswordPage';
-import ResetPasswordPage from './pages/ResetPasswordPage';
-import HeadteacherDashboard from './pages/HeadteacherDashboard';
-import TeacherDashboard from './pages/TeacherDashboard';
+import Login from './components/Authentication/Login';
+import Signup from './components/Authentication/Signup';
+import Headteacher from './components/users/headteacher/Headteacher.jsx';
+import Teacher from './components/users/teacher/Teacher.jsx';
+import { ProtectedRoute, PublicRoute } from './components/Authentication/ProtectedRoute';
 
 const App = () => {
   return (
-    <ThemeProvider
-      attribute="class"
-      defaultTheme="system"
-      enableSystem
-      disableTransitionOnChange
-    >
-      <div className="min-h-screen bg-background flex flex-col dark-mode-transition">
-        {/* Offline status banner */}
-        <OfflineBanner />
-        
-        <div className="flex-grow">
-        <Routes>
-          {/* Public Routes */}
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
-
-          {/* Protected Routes - No strict role enforcement, just redirect to correct dashboard */}
-          <Route 
-            path="/headteacher" 
-            element={
-              <ProtectedRoute requiredRole="headteacher">
-                <HeadteacherDashboard />
-              </ProtectedRoute>
-            } 
-          />
-          
-          <Route 
-            path="/teacher" 
-            element={
-              <ProtectedRoute requiredRole="teacher">
-                <TeacherDashboard />
-              </ProtectedRoute>
-            } 
-          />
-
-          {/* Smart Redirect Routes */}
-          <Route path="/dashboard" element={<DashboardRedirect />} />
-          <Route path="/" element={<DashboardRedirect />} />
-          
-          {/* Catch all - redirect to dashboard */}
-          <Route path="*" element={<DashboardRedirect />} />
-        </Routes>
-
-        {/* Toast Notifications - Sonner (legacy) */}
-        <Toaster 
-          position="top-right" 
-          richColors 
-          closeButton
-          toastOptions={{
-            duration: 4000,
-            style: {
-              background: 'white',
-              border: '1px solid #e5e7eb',
-              color: '#374151',
-            },
-          }}
+    <BrowserRouter>
+      <Toaster position="top-center" richColors />
+      <Routes>
+        {/* Public Routes */}
+        <Route path="/" element={<Navigate to="/login" replace />} />
+        <Route 
+          path="/login" 
+          element={
+            <PublicRoute>
+              <Login />
+            </PublicRoute>
+          } 
         />
-        
+        <Route 
+          path="/signup" 
+          element={
+            <PublicRoute>
+              <Signup />
+            </PublicRoute>
+          }
+        />
 
-        
-        {/* Development tools */}
-        {isDev && (
-          <React.Suspense fallback={<div />}>
-            <BackendConnectionTest />
-          </React.Suspense>
-        )}
-      </div>
-    </div>
-    </ThemeProvider>
+        {/* Protected Routes */}
+        <Route 
+          path="/headteacher/*" 
+          element={
+            <ProtectedRoute allowedRoles={['headteacher']}>
+              <Headteacher />
+            </ProtectedRoute>
+          } 
+        />
+        <Route 
+          path="/teacher/*" 
+          element={
+            <ProtectedRoute allowedRoles={['teacher']}>
+              <Teacher />
+            </ProtectedRoute>
+          } 
+        />
+
+        {/* Catch all route */}
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    </BrowserRouter>
   );
-};
-
-// Smart redirect component that always takes users to their correct dashboard
-const DashboardRedirect = () => {
-  const { isAuthenticated, user, _hasHydrated } = useAuthStore();
-
-  // Wait for store to hydrate
-  if (!_hasHydrated) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-      </div>
-    );
-  }
-
-  // If not authenticated, go to login
-  if (!isAuthenticated || !user) {
-    return <Navigate to="/login" replace />;
-  }
-
-  // Always redirect to the correct dashboard based on user role
-  const dashboardRoute = user.role === 'headteacher' ? '/headteacher' : '/teacher';
-  return <Navigate to={dashboardRoute} replace />;
 };
 
 export default App;

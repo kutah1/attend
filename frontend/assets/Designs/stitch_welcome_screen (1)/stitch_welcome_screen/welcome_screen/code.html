@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>ClassTrack Welcome</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script>
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "primary": "#137fec",
+                        "background-light": "#f6f7f8",
+                        "background-dark": "#101922",
+                    },
+                    fontFamily: {
+                        "display": ["Inter"]
+                    },
+                    borderRadius: {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings:
+                'FILL' 0,
+                'wght' 400,
+                'GRAD' 0,
+                'opsz' 24
+        }
+    </style>
+</head>
+<body class="bg-background-light dark:bg-background-dark font-display">
+<div class="flex items-center justify-center min-h-screen">
+<div class="w-full max-w-md p-8 space-y-8">
+<div class="text-center">
+<h1 class="text-4xl font-bold text-gray-900 dark:text-white">Welcome to ClassTrack</h1>
+<p class="mt-2 text-lg text-gray-600 dark:text-gray-400">Choose your role to get started.</p>
+</div>
+<div class="space-y-4">
+<a class="group relative flex w-full items-center justify-center rounded-lg border border-transparent bg-primary px-5 py-4 text-base font-medium text-white shadow-sm transition-all duration-200 ease-in-out hover:brightness-110" href="#">
+<span class="absolute left-0 inset-y-0 flex items-center pl-4">
+</span>
+                    Headteacher
+                </a>
+<a class="group relative flex w-full items-center justify-center rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-background-dark px-5 py-4 text-base font-medium text-gray-800 dark:text-gray-200 shadow-sm transition-all duration-200 ease-in-out hover:bg-gray-100 dark:hover:bg-primary/20" href="#">
+<span class="absolute left-0 inset-y-0 flex items-center pl-4">
+</span>
+                    Teacher
+                </a>
+</div>
+<p class="text-center text-sm text-gray-500 dark:text-gray-400">
+                By continuing, you agree to our <a class="font-medium text-primary hover:underline" href="#">Terms of Service</a> and <a class="font-medium text-primary hover:underline" href="#">Privacy Policy</a>.
+            </p>
+</div>
+</div>
+
+</body></html>

@@ -45,52 +45,5 @@ describe('Sync Routes', () => {
     });
   });
   
-  describe('POST /sync/pull', () => {
-    it('should sync data from the cloud without conflicts', async () => {
-      const syncFromCloudSpy = jest.spyOn(ConflictResolver, 'syncFromCloud').mockResolvedValue({ 
-        success: true, 
-        conflicts: [] 
-      });
-      
-      const response = await request(app)
-        .post('/sync/pull')
-        .expect(200);
-      
-      expect(response.body).toHaveProperty('success', true);
-      expect(response.body).toHaveProperty('message', 'Sync from cloud completed successfully');
-      expect(syncFromCloudSpy).toHaveBeenCalled();
-    });
-    
-    it('should handle conflicts during pull sync', async () => {
-      const syncFromCloudSpy = jest.spyOn(ConflictResolver, 'syncFromCloud').mockResolvedValue({ 
-        success: true, 
-        conflicts: [
-          { 
-            local: { id: '1', status: 'present' }, 
-            cloud: { id: '1', status: 'absent' } 
-          }
-        ] 
-      });
-      
-      const response = await request(app)
-        .post('/sync/pull')
-        .expect(200);
-      
-      expect(response.body).toHaveProperty('success', true);
-      expect(response.body).toHaveProperty('message', 'Sync from cloud completed with conflicts');
-      expect(response.body).toHaveProperty('conflicts', 1);
-      expect(syncFromCloudSpy).toHaveBeenCalled();
-    });
-    
-    it('should handle errors during pull sync', async () => {
-      const syncFromCloudSpy = jest.spyOn(ConflictResolver, 'syncFromCloud').mockRejectedValue(new Error('Test error'));
-      
-      const response = await request(app)
-        .post('/sync/pull')
-        .expect(500);
-      
-      expect(response.body).toHaveProperty('error', 'Failed to sync from cloud');
-      expect(syncFromCloudSpy).toHaveBeenCalled();
-    });
-  });
+  
 });

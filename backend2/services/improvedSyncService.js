@@ -10,6 +10,45 @@ import { v4 as uuidv4 } from 'uuid';
  */
 class ImprovedSyncService {
   // ------------------------------------------------------------
+  // Pull all local changes and sync to cloud
+  // ------------------------------------------------------------
+  static async pullAllChanges() {
+    const db = await getDbConnection();
+    const startTime = new Date();
+
+    try {
+      const tables = ['schools', 'classes', 'teachers_local', 'students_local', 'attendance', 'attendance_queue_local', 'documents_local', 'document_links_local', 'import_staging_local'];
+      let successCount = 0;
+      let errorCount = 0;
+
+      for (const table of tables) {
+        const items = await db.all(`SELECT * FROM ${table}`);
+        for (const item of items) {
+          try {
+            await SupabaseService.syncItem(table.replace('_local', ''), 'upsert', item);
+            successCount++;
+          } catch (error) {
+            errorCount++;
+            console.error(`Error syncing item from ${table} with id ${item.id}:`, error);
+          }
+        }
+      }
+
+      await TrackingService.updateSyncMetrics(successCount, errorCount, startTime);
+
+      return {
+        processed: successCount + errorCount,
+        success: successCount,
+        failed: errorCount,
+        duration: new Date() - startTime
+      };
+    } catch (err) {
+      console.error('Error pulling all changes:', err);
+      throw err;
+    }
+  }
+
+  // ------------------------------------------------------------
   // Track local changes before syncing
   // ------------------------------------------------------------
   static async trackChange(db, entity, recordId, operation, details = null) {

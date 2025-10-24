@@ -1,4 +1,5 @@
 import express from 'express';
+import SyncController from '../controllers/syncController.js';
 import SupabaseService from '../services/supabaseService.js';
 import ImprovedSyncService from '../services/improvedSyncService.js';
 import TransactionService from '../services/transactionService.js';
@@ -88,64 +89,10 @@ router.post('/push/item', async (req, res) => {
 });
 
 /**
- * Trigger manual sync from cloud to local
+ * Trigger manual sync from local to cloud
  * POST /sync/pull
  */
-router.post('/pull', async (req, res) => {
-  try {
-    // Check if Supabase is available before attempting sync
-    if (!req.isSupabaseAvailable) {
-      return res.status(503).json({
-        success: false,
-        error: 'Cloud sync unavailable',
-        message: 'Supabase connection is currently unavailable. Please try again later.'
-      });
-    }
-    
-    const result = await TransactionService.withTransaction(async (db) => {
-      // Get a list of all tables to track changes
-      const tables = ['schools', 'classes', 'teachers_local', 'students_local', 'attendance'];
-      let changes = {};
-
-      // Get timestamps of last syncs
-      for (const table of tables) {
-        const row = await db.get(`SELECT MAX(updated_at) as last_sync FROM ${table}`);
-        changes[table] = row?.last_sync || new Date(0).toISOString();
-      }
-
-      // Pull changes from cloud
-      const pullResult = await SupabaseService.syncFromSupabase();
-      
-      // Track audit for each change
-      if (pullResult.conflicts && pullResult.conflicts.length > 0) {
-        for (const conflict of pullResult.conflicts) {
-          await ImprovedSyncService.trackChange(
-            conflict.entity,
-            conflict.cloud.id,
-            'conflict',
-            {
-              localVersion: conflict.local,
-              cloudVersion: conflict.cloud
-            }
-          );
-        }
-      }
-
-      return pullResult;
-    });
-
-    res.json({
-      success: true,
-      ...result
-    });
-  } catch (error) {
-    console.error('Error pulling changes from cloud:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message
-    });
-  }
-});
+router.post('/pull', SyncController.pullChanges);
 
 /**
  * Get sync status

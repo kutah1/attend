@@ -1,6 +1,4 @@
 {
-  "transform": {},
-
   "testEnvironment": "node",
   "verbose": true,
   "testMatch": ["**/__tests__/**/*.[jt]s?(x)", "**/?(*.)+(spec|test).[jt]s?(x)"]

@@ -4,7 +4,7 @@
   "type": "module",
   "main": "server.js",
   "scripts": {
-    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
+    "test": "node --inspect-brk --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
     "dev": "nodemon server.js",
     "start": "node server.js",
     "test:supabase": "node scripts/test-supabase.js",

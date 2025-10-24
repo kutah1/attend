@@ -70,8 +70,8 @@ async function generateTestData() {
     for (const [index, teacher] of testData.teachers.entries()) {
       const teacherCode = `TCHR-${String(index + 1).padStart(3, '0')}`;
       await db.run(
-        'INSERT OR IGNORE INTO teachers (id, teacher_code, role, school_id, full_name, email, approved) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [teacher.id, teacherCode, teacher.role, school.id, teacher.full_name, teacher.email, true]
+        'INSERT OR IGNORE INTO teachers_local (id, teacher_code, role, school_id, first_name, last_name, approved) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [teacher.id, teacherCode, teacher.role, school.id, teacher.full_name.split(' ')[0], teacher.full_name.split(' ')[1], true]
       );
     }
     
@@ -81,7 +81,7 @@ async function generateTestData() {
       const studentCode = `STU-${String(index + 1).padStart(3, '0')}`;
       const classId = testData.classes[index % testData.classes.length].id;
       await db.run(
-        'INSERT OR IGNORE INTO students (id, student_code, class_id, school_id, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT OR IGNORE INTO students_local (id, student_code, class_id, school_id, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?)',
         [student.id, studentCode, classId, school.id, student.first_name, student.last_name]
       );
     }

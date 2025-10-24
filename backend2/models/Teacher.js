@@ -1,93 +1,36 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
+import TrackingService from '../services/trackingService.js';
 
 class Teacher {
   static async create(teacherData) {
     const db = await getDbConnection();
     const id = uuidv4();
+    const now = new Date().toISOString();
     
     try {
-      // Generate a unique teacher code using a transaction to prevent race conditions
-      let teacherCode = null;
+      await db.run(
+        'INSERT INTO teachers_local (id, teacher_code, school_id, first_name, last_name, email, password_hash, role, approved, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          id, 
+          teacherData.teacher_code, 
+          teacherData.school_id,
+          teacherData.first_name,
+          teacherData.last_name,
+          teacherData.email,
+          teacherData.password_hash,
+          teacherData.role || 'teacher',
+          teacherData.approved || 0,
+          0,
+          now,
+          now
+        ]
+      );
       
-      // Start a transaction to ensure atomicity
-      await db.run('BEGIN TRANSACTION');
-      
-      try {
-        // Generate a school-specific prefix (first 3 letters of school name, or "SCH" if not available)
-        let schoolPrefix = 'SCH';
-        
-        if (teacherData.school_id) {
-          const school = await db.get('SELECT name FROM schools WHERE id = ?', [teacherData.school_id]);
-          if (school && school.name) {
-            schoolPrefix = school.name.substring(0, 3).toUpperCase();
-          }
-        }
-        
-        // Add a unique timestamp to ensure uniqueness
-        const timestamp = new Date().getTime().toString().substring(8);
-        
-        // Get the highest teacher code with the same school prefix
-        const highestCode = await db.get(
-          `SELECT teacher_code FROM teachers WHERE school_id = ? AND teacher_code LIKE '${schoolPrefix}-%' ORDER BY teacher_code DESC LIMIT 1`,
-          [teacherData.school_id]
-        );
-        
-        // Generate a new unique code
-        if (highestCode && highestCode.teacher_code) {
-          const match = highestCode.teacher_code.match(new RegExp(`${schoolPrefix}-(\\d+)`));
-          if (match && match[1]) {
-            const num = parseInt(match[1], 10) + 1;
-            teacherCode = `${schoolPrefix}-${String(num).padStart(4, '0')}-${timestamp}`;
-          } else {
-            // Fallback if the pattern doesn't match
-            teacherCode = `${schoolPrefix}-0001-${timestamp}`;
-          }
-        } else {
-          // First teacher with this prefix
-          teacherCode = `${schoolPrefix}-0001-${timestamp}`;
-        }
-        
-        // Insert with the generated code
-        await db.run(
-          'INSERT INTO teachers (id, teacher_code, role, school_id, approved, full_name, email, phone, department, user_id, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            id, 
-            teacherCode, 
-            teacherData.role || 'teacher',
-            teacherData.school_id,
-            false,
-            teacherData.full_name || null,
-            teacherData.email || null,
-            teacherData.phone || null,
-            teacherData.department || null,
-            teacherData.user_id,
-            teacherData.password_hash,
-            new Date().toISOString()
-          ]
-        );
-        
-        // Commit transaction
-        await db.run('COMMIT');
-      } catch (error) {
-        // Rollback on any error
-        await db.run('ROLLBACK');
-        
-        // If it's a UNIQUE constraint error on teacher_code, retry with timestamp suffix
-        if (error.code === 'SQLITE_CONSTRAINT' && error.message.includes('UNIQUE constraint failed: teachers.teacher_code')) {
-          // If we already tried with a timestamp suffix, give up
-          if (teacherData.timestamp_suffix) {
-            throw new Error('Failed to generate a unique teacher code after multiple attempts');
-          }
-          
-          // Otherwise retry with timestamp suffix for guaranteed uniqueness
-          return Teacher.create({...teacherData, timestamp_suffix: true});
-        }
-        
-        throw error;
+      const teacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
+      if (teacher) {
+        await TrackingService.trackChange('teachers_local', id, 'insert', teacher);
       }
-      
-      const teacher = await db.get('SELECT * FROM teachers WHERE id = ?', [id]);
       return teacher;
     } catch (error) {
       console.error('Error creating teacher:', error);
@@ -103,9 +46,9 @@ class Teacher {
     try {
       let teachers;
       if (schoolId) {
-        teachers = await db.all('SELECT * FROM teachers WHERE school_id = ?', [schoolId]);
+        teachers = await db.all('SELECT * FROM teachers_local WHERE school_id = ?', [schoolId]);
       } else {
-        teachers = await db.all('SELECT * FROM teachers');
+        teachers = await db.all('SELECT * FROM teachers_local');
       }
       return teachers;
     } catch (error) {
@@ -120,7 +63,7 @@ class Teacher {
     const db = await getDbConnection();
     
     try {
-      const teacher = await db.get('SELECT * FROM teachers WHERE id = ?', [id]);
+      const teacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
       return teacher;
     } catch (error) {
       console.error('Error finding teacher by ID:', error);
@@ -129,13 +72,27 @@ class Teacher {
       await db.close();
     }
   }
+
+  static async findByTeacherCodeAndSchoolId(teacherCode, schoolId) {
+    const db = await getDbConnection();
+    try {
+      const teacher = await db.get('SELECT * FROM teachers_local WHERE teacher_code = ? AND school_id = ?', [teacherCode, schoolId]);
+      return teacher;
+    } catch (error) {
+      console.error('Error finding teacher by teacher code and school ID:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
   
   static async approve(id) {
     const db = await getDbConnection();
+    const now = new Date().toISOString();
     
     try {
-      await db.run('UPDATE teachers SET approved = true WHERE id = ?', [id]);
-      const teacher = await db.get('SELECT * FROM teachers WHERE id = ?', [id]);
+      await db.run('UPDATE teachers_local SET approved = 1, updated_at = ? WHERE id = ?', [now, id]);
+      const teacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
       return teacher;
     } catch (error) {
       console.error('Error approving teacher:', error);
@@ -146,14 +103,18 @@ class Teacher {
   }
   static async update(id, teacherData) {
     const db = await getDbConnection();
+    const now = new Date().toISOString();
     
     try {
       await db.run(
-        'UPDATE teachers SET full_name = ?, email = ?, phone = ?, department = ? WHERE id = ?',
-        [teacherData.full_name, teacherData.email, teacherData.phone, teacherData.department, id]
+        'UPDATE teachers_local SET first_name = ?, last_name = ?, role = ?, approved = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+        [teacherData.first_name, teacherData.last_name, teacherData.role, teacherData.approved, teacherData.is_deleted, now, id]
       );
       
-      const updatedTeacher = await db.get('SELECT * FROM teachers WHERE id = ?', [id]);
+      const updatedTeacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
+      if (updatedTeacher) {
+        await TrackingService.trackChange('teachers_local', id, 'update', updatedTeacher);
+      }
       return updatedTeacher;
     } catch (error) {
       console.error('Error updating teacher:', error);
@@ -165,11 +126,39 @@ class Teacher {
 
   static async delete(id) {
     const db = await getDbConnection();
+    const now = new Date().toISOString();
     
     try {
-      await db.run('DELETE FROM teachers WHERE id = ?', [id]);
+      await db.run('UPDATE teachers_local SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
+      await TrackingService.trackChange('teachers_local', id, 'delete');
     } catch (error) {
       console.error('Error deleting teacher:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async findByResetToken(token) {
+    const db = await getDbConnection();
+    try {
+      const teacher = await db.get('SELECT * FROM teachers_local WHERE reset_token = ? AND reset_token_expires > ?', [token, Date.now()]);
+      return teacher;
+    } catch (error) {
+      console.error('Error finding teacher by reset token:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+
+  static async findByEmail(email) {
+    const db = await getDbConnection();
+    try {
+      const teacher = await db.get('SELECT * FROM teachers_local WHERE email = ?', [email]);
+      return teacher;
+    } catch (error) {
+      console.error('Error finding teacher by email:', error);
       throw error;
     } finally {
       await db.close();
@@ -180,19 +169,12 @@ class Teacher {
     const db = await getDbConnection();
     try {
       await db.run(
-        'UPDATE teachers SET reset_token = ?, reset_token_expires = ? WHERE id = ?',
+        'UPDATE teachers_local SET reset_token = ?, reset_token_expires = ? WHERE id = ?',
         [resetToken, resetTokenExpires, id]
       );
-    } finally {
-      await db.close();
-    }
-  }
-
-  static async findByResetToken(resetToken) {
-    const db = await getDbConnection();
-    try {
-      const teacher = await db.get('SELECT * FROM teachers WHERE reset_token = ?', [resetToken]);
-      return teacher;
+    } catch (error) {
+      console.error('Error updating reset token:', error);
+      throw error;
     } finally {
       await db.close();
     }

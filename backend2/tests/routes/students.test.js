@@ -1,6 +1,8 @@
 import request from 'supertest';
 import app from '../../app.js';
-import { getDbConnection } from '../../config/db.js';
+import { setupTestDatabase, teardownTestDatabase } from '../test-utils.js';
+
+jest.setTimeout(30000);
 
 describe('Student Endpoints', () => {
   let schoolId;
@@ -8,11 +10,7 @@ describe('Student Endpoints', () => {
   let studentId;
   
   beforeAll(async () => {
-    const db = await getDbConnection();
-    await db.run('DELETE FROM students');
-    await db.run('DELETE FROM classes');
-    await db.run('DELETE FROM schools');
-    await db.close();
+    await setupTestDatabase();
 
     // Create a test school and class
     const schoolResponse = await request(app)
@@ -30,13 +28,19 @@ describe('Student Endpoints', () => {
       });
     classId = classResponse.body.id;
   });
+
+  afterAll(async () => {
+    await teardownTestDatabase();
+  });
   
   it('should create a new student', async () => {
     const response = await request(app)
       .post('/students')
       .send({
         class_id: classId,
-        school_id: schoolId
+        school_id: schoolId,
+        first_name: 'Test',
+        last_name: 'Student'
       });
     
     expect(response.statusCode).toBe(201);

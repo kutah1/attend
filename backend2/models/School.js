@@ -1,18 +1,24 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
+import TrackingService from '../services/trackingService.js';
 
 class School {
   static async create(schoolData) {
     const db = await getDbConnection();
     const id = uuidv4();
-    
+    const slug = schoolData.slug || schoolData.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const now = new Date().toISOString();
+
     try {
       await db.run(
-        'INSERT INTO schools (id, name, plan_code) VALUES (?, ?, ?)',
-        [id, schoolData.name, schoolData.plan_code || 'free']
+        'INSERT INTO schools_local (id, slug, name, plan_code, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, slug, schoolData.name, schoolData.plan_code || 'FREE', 0, now, now]
       );
       
-      const school = await db.get('SELECT * FROM schools WHERE id = ?', [id]);
+      const school = await db.get('SELECT * FROM schools_local WHERE id = ?', [id]);
+      if (school) {
+        await TrackingService.trackChange('schools', id, 'insert', school);
+      }
       return school;
     } catch (error) {
       console.error('Error creating school:', error);
@@ -26,7 +32,7 @@ class School {
     const db = await getDbConnection();
     
     try {
-      const schools = await db.all('SELECT * FROM schools');
+      const schools = await db.all('SELECT * FROM schools_local');
       return schools;
     } catch (error) {
       console.error('Error finding schools:', error);
@@ -40,7 +46,7 @@ class School {
     const db = await getDbConnection();
     
     try {
-      const school = await db.get('SELECT * FROM schools WHERE id = ?', [id]);
+      const school = await db.get('SELECT * FROM schools_local WHERE id = ?', [id]);
       return school;
     } catch (error) {
       console.error('Error finding school by ID:', error);
@@ -49,17 +55,49 @@ class School {
       await db.close();
     }
   }
-  
-  static async update(id, schoolData) {
+
+  static async findBySlug(slug) {
     const db = await getDbConnection();
     
     try {
+      const school = await db.get('SELECT * FROM schools_local WHERE slug = ?', [slug]);
+      return school;
+    } catch (error) {
+      console.error('Error finding school by slug:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+  
+  static async findByName(name) {
+    const db = await getDbConnection();
+    
+    try {
+      const school = await db.get('SELECT * FROM schools_local WHERE LOWER(name) = LOWER(?)', [name]);
+      return school;
+    } catch (error) {
+      console.error('Error finding school by name:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
+  
+  static async update(id, schoolData) {
+    const db = await getDbConnection();
+    const now = new Date().toISOString();
+    
+    try {
       await db.run(
-        'UPDATE schools SET name = ?, plan_code = ? WHERE id = ?',
-        [schoolData.name, schoolData.plan_code, id]
+        'UPDATE schools_local SET name = ?, plan_code = ?, slug = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+        [schoolData.name, schoolData.plan_code, schoolData.slug, schoolData.is_deleted, now, id]
       );
       
-      const updatedSchool = await db.get('SELECT * FROM schools WHERE id = ?', [id]);
+      const updatedSchool = await db.get('SELECT * FROM schools_local WHERE id = ?', [id]);
+      if (updatedSchool) {
+        await TrackingService.trackChange('schools', id, 'update', updatedSchool);
+      }
       return updatedSchool;
     } catch (error) {
       console.error('Error updating school:', error);
@@ -70,9 +108,11 @@ class School {
   }
   static async delete(id) {
     const db = await getDbConnection();
+    const now = new Date().toISOString();
     
     try {
-      await db.run('DELETE FROM schools WHERE id = ?', [id]);
+      await db.run('UPDATE schools_local SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
+      await TrackingService.trackChange('schools', id, 'delete');
     } catch (error) {
       console.error('Error deleting school:', error);
       throw error;

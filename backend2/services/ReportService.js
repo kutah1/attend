@@ -99,22 +99,22 @@ class ReportService {
       const attendanceRecords = await db.all(`
         SELECT 
           a.*,
-          s.full_name as student_name,
+          s.first_name || ' ' || s.last_name as student_name,
           s.student_code,
           s.dob as student_dob,
           s.parent_phone,
           s.parent_email,
-          t.full_name as teacher_name,
+          t.first_name || ' ' || t.last_name as teacher_name,
           t.email as teacher_email,
           c.name as class_name,
           c.grade,
           c.section
         FROM attendance a
-        JOIN students s ON a.student_code = s.student_code
-        JOIN teachers t ON a.teacher_code = t.teacher_code
+        JOIN students_local s ON a.student_code = s.student_code
+        JOIN teachers_local t ON a.teacher_code = t.teacher_code
         JOIN classes c ON s.class_id = c.id
         WHERE s.class_id = ? AND a.date BETWEEN ? AND ?
-        ORDER BY s.full_name, a.date
+        ORDER BY s.first_name, s.last_name, a.date
       `, [classId, startDate, endDate]);
       
       // Format data for CSV export with full details
@@ -196,14 +196,14 @@ class ReportService {
     try {
       // 1. Get total students
       const totalStudentsResult = await db.get(
-        'SELECT COUNT(*) as count FROM students WHERE school_id = ?',
+        'SELECT COUNT(*) as count FROM students_local WHERE school_id = ?',
         [schoolId]
       );
       const totalStudents = totalStudentsResult ? totalStudentsResult.count : 0;
 
       // 2. Get total teachers
       const totalTeachersResult = await db.get(
-        'SELECT COUNT(*) as count FROM teachers WHERE school_id = ?',
+        'SELECT COUNT(*) as count FROM teachers_local WHERE school_id = ?',
         [schoolId]
       );
       const totalTeachers = totalTeachersResult ? totalTeachersResult.count : 0;
@@ -412,7 +412,7 @@ class ReportService {
 
           // Get or create student with full details
           let student = await db.get(
-            'SELECT * FROM students WHERE student_code = ?',
+            'SELECT * FROM students_local WHERE student_code = ?',
             [record['Student ID']]
           );
 
@@ -420,16 +420,17 @@ class ReportService {
             // Create new student with all available details
             const studentId = uuidv4();
             await db.run(
-              `INSERT INTO students (
-                id, student_code, class_id, school_id, full_name, dob, 
+              `INSERT INTO students_local (
+                id, student_code, class_id, school_id, first_name, last_name, dob, 
                 parent_phone, parent_email, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
               [
                 studentId,
                 record['Student ID'],
                 classId,
                 schoolId,
-                record['Student Name'],
+                record['Student Name'].split(' ')[0] || null,
+                record['Student Name'].split(' ').slice(1).join(' ') || null,
                 record['Date of Birth'] || null,
                 record['Parent Phone'] || null,
                 record['Parent Email'] || null
@@ -439,12 +440,13 @@ class ReportService {
           } else {
             // Update existing student details if they've changed
             await db.run(
-              `UPDATE students SET 
-                full_name = ?, dob = ?, parent_phone = ?, parent_email = ?, 
+              `UPDATE students_local SET 
+                first_name = ?, last_name = ?, dob = ?, parent_phone = ?, parent_email = ?, 
                 class_id = COALESCE(?, class_id)
               WHERE id = ?`,
               [
-                record['Student Name'],
+                record['Student Name'].split(' ')[0] || null,
+                record['Student Name'].split(' ').slice(1).join(' ') || null,
                 record['Date of Birth'] || student.dob,
                 record['Parent Phone'] || student.parent_phone,
                 record['Parent Email'] || student.parent_email,
@@ -460,7 +462,7 @@ class ReportService {
           if (!teacherCode && record['Marked By (Teacher)']) {
             // Try to find teacher by name/email
             const teacher = await db.get(
-              'SELECT teacher_code FROM teachers WHERE full_name = ? OR email = ?',
+              'SELECT teacher_code FROM teachers_local WHERE (first_name || \' \' || last_name) = ? OR email = ?',
               [record['Marked By (Teacher)'], record['Teacher Email']]
             );
             
@@ -471,15 +473,16 @@ class ReportService {
               teacherCode = `T${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
               if (record['Marked By (Teacher)']) {
                 await db.run(
-                  `INSERT INTO teachers (
-                    id, teacher_code, school_id, full_name, email, 
+                  `INSERT INTO teachers_local (
+                    id, teacher_code, school_id, first_name, last_name, email, 
                     created_at, approved
-                  ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, true)`,
+                  ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, true)`,
                   [
                     uuidv4(),
                     teacherCode,
                     schoolId,
-                    record['Marked By (Teacher)'],
+                    record['Marked By (Teacher)'].split(' ')[0] || null,
+                    record['Marked By (Teacher)'].split(' ').slice(1).join(' ') || null,
                     record['Teacher Email'] || null
                   ]
                 );

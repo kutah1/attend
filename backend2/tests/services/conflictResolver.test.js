@@ -64,15 +64,30 @@ describe('ConflictResolver', () => {
     
     it('should resolve with no conflict if new record is more recent', async () => {
         const db = await getDbConnection();
-        status: 'present',
-        local_updated_at: '2025-09-20T10:00:00Z',
-        school_id: uuidv4()
-      };
-      
-      const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);
-      
-      expect(result.conflict).toBe(false);
-      expect(result.record).toEqual(attendanceData);
+        const attendanceData = {
+            student_code: 'STU-001',
+            teacher_code: 'TCHR-001',
+            date: '2025-09-20',
+            status: 'present',
+            local_updated_at: '2025-09-20T10:00:00Z',
+            school_id: uuidv4()
+        };
+        const existingRecord = {
+            id: uuidv4(),
+            student_code: 'STU-001',
+            teacher_code: 'TCHR-001',
+            date: '2025-09-20',
+            status: 'absent',
+            local_updated_at: '2025-09-20T09:00:00Z',
+            school_id: attendanceData.school_id
+        };
+        await db.run('INSERT INTO attendance (id, student_code, teacher_code, date, status, local_updated_at, school_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [existingRecord.id, existingRecord.student_code, existingRecord.teacher_code, existingRecord.date, existingRecord.status, existingRecord.local_updated_at, existingRecord.school_id]);
+
+        const result = await ConflictResolver.resolveAttendanceConflict(attendanceData);
+
+        expect(result.conflict).toBe(false);
+        expect(result.record).toEqual(attendanceData);
     });
   });
   

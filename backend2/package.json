@@ -4,12 +4,15 @@
   "type": "module",
   "main": "server.js",
   "scripts": {
-    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
     "dev": "nodemon server.js",
     "start": "node server.js",
     "test:supabase": "node scripts/test-supabase.js",
     "health": "node scripts/health-check.js",
-    "offline": "cross-env OFFLINE_MODE=true nodemon server.js"
+    "offline": "cross-env OFFLINE_MODE=true nodemon server.js",
+    "migrate": "node migrations/runMigrations.js",
+    "migrate:dev": "cross-env NODE_ENV=development npm run migrate",
+    "migrate:prod": "cross-env NODE_ENV=production npm run migrate"
   },
   "keywords": [],
   "author": "",

@@ -1,35 +1,35 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
+import TrackingService from '../services/trackingService.js';
 
 class Student {
   static async create(studentData) {
     const db = await getDbConnection();
     const id = uuidv4();
-    
-    // Generate a unique student code
-    const studentCount = await db.get(
-      'SELECT COUNT(*) as count FROM students WHERE school_id = ?', 
-      [studentData.school_id]
-    );
-    const studentCode = `STU-${String(studentCount.count + 1).padStart(3, '0')}`;
+    const now = new Date().toISOString();
     
     try {
       await db.run(
-        'INSERT INTO students (id, student_code, class_id, school_id, first_name, last_name, is_active, enrolled_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO students_local (id, student_code, school_id, class_id, first_name, last_name, status, is_deleted, enrolled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           id, 
-          studentCode, 
-          studentData.class_id, 
+          studentData.student_code, 
           studentData.school_id,
-          studentData.first_name || null,
-          studentData.last_name || null,
-          studentData.is_active,
+          studentData.class_id,
+          studentData.first_name,
+          studentData.last_name,
+          studentData.status || 'enrolled',
+          0,
           studentData.enrolled_at,
-          new Date().toISOString() // ADDED THIS
+          now,
+          now
         ]
       );
       
-      const student = await db.get('SELECT * FROM students WHERE id = ?', [id]);
+      const student = await db.get('SELECT * FROM students_local WHERE id = ?', [id]);
+      if (student) {
+        await TrackingService.trackChange('students_local', id, 'insert', student);
+      }
       return student;
     } catch (error) {
       console.error('Error creating student:', error);
@@ -43,7 +43,7 @@ class Student {
     const db = await getDbConnection();
     
     try {
-      let query = 'SELECT * FROM students';
+      let query = 'SELECT * FROM students_local';
       const params = [];
       
       const conditions = [];
@@ -76,7 +76,7 @@ class Student {
     const db = await getDbConnection();
     
     try {
-      const student = await db.get('SELECT * FROM students WHERE id = ?', [id]);
+      const student = await db.get('SELECT * FROM students_local WHERE id = ?', [id]);
       return student;
     } catch (error) {
       console.error('Error finding student by ID:', error);
@@ -90,7 +90,7 @@ class Student {
     const db = await getDbConnection();
     
     try {
-      const student = await db.get('SELECT * FROM students WHERE student_code = ?', [studentCode]);
+      const student = await db.get('SELECT * FROM students_local WHERE student_code = ?', [studentCode]);
       return student;
     } catch (error) {
       console.error('Error finding student by code:', error);
@@ -99,16 +99,33 @@ class Student {
       await db.close();
     }
   }
+
+  static async findByStudentCodeAndSchoolId(studentCode, schoolId) {
+    const db = await getDbConnection();
+    try {
+      const student = await db.get('SELECT * FROM students_local WHERE student_code = ? AND school_id = ?', [studentCode, schoolId]);
+      return student;
+    } catch (error) {
+      console.error('Error finding student by student code and school ID:', error);
+      throw error;
+    } finally {
+      await db.close();
+    }
+  }
   static async update(id, studentData) {
     const db = await getDbConnection();
+    const now = new Date().toISOString();
     
     try {
       await db.run(
-        'UPDATE students SET class_id = ?, first_name = ?, last_name = ?, is_active = ?, enrolled_at = ? WHERE id = ?',
-        [studentData.class_id, studentData.first_name, studentData.last_name, studentData.is_active, studentData.enrolled_at, id]
+        'UPDATE students_local SET class_id = ?, first_name = ?, last_name = ?, status = ?, enrolled_at = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+        [studentData.class_id, studentData.first_name, studentData.last_name, studentData.status, studentData.enrolled_at, studentData.is_deleted, now, id]
       );
       
-      const updatedStudent = await db.get('SELECT * FROM students WHERE id = ?', [id]);
+      const updatedStudent = await db.get('SELECT * FROM students_local WHERE id = ?', [id]);
+      if (updatedStudent) {
+        await TrackingService.trackChange('students_local', id, 'update', updatedStudent);
+      }
       return updatedStudent;
     } catch (error) {
       console.error('Error updating student:', error);
@@ -120,9 +137,11 @@ class Student {
 
   static async delete(id) {
     const db = await getDbConnection();
+    const now = new Date().toISOString();
     
     try {
-      await db.run('DELETE FROM students WHERE id = ?', [id]);
+      await db.run('UPDATE students_local SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
+      await TrackingService.trackChange('students_local', id, 'delete');
     } catch (error) {
       console.error('Error deleting student:', error);
       throw error;

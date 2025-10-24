@@ -6,12 +6,15 @@ import AuditLog from '../models/AuditLog.js';
 import UsageCounterService from '../services/usageCounterService.js';
 import ConflictResolver from '../services/conflictResolver.js';
 
+import { withTransaction } from '../utils/dbHelpers.js';
+import { getCurrentTimestamp } from '../utils/sqliteHelpers.js';
+
 export const markAttendance = async (req, res) => {
   try {
     const { student_code, status, date, class_id } = req.body;
     const teacher_code = req.user.teacher_code; // Get from auth token
     const school_id = req.user.school_id;     // Get from auth token
-    const local_updated_at = req.body.local_updated_at || new Date().toISOString();
+    const local_updated_at = req.body.local_updated_at || getCurrentTimestamp();
 
     // Validate input
     if (!student_code || !status || !date || !teacher_code || !school_id) {
@@ -25,13 +28,13 @@ export const markAttendance = async (req, res) => {
       });
     }
 
-    // Check if school has exceeded attendance records limit
-    const hasExceededLimit = await UsageCounterService.hasExceededLimit(school_id, 'attendance_records_marked');
-    if (hasExceededLimit) {
-      return res.status(403).json({ 
-        error: 'Monthly attendance records limit exceeded. Please upgrade your plan.' 
-      });
-    }
+    // Do all operations in a transaction
+    await withTransaction(async (db) => {
+      // Check if school has exceeded attendance records limit
+      const hasExceededLimit = await UsageCounterService.hasExceededLimit(db, school_id, 'attendance_records_marked');
+      if (hasExceededLimit) {
+        throw new Error('Monthly attendance records limit exceeded. Please upgrade your plan.');
+      }
     
         // Verify student exists
         const student = await Student.findByCode(student_code);
@@ -44,7 +47,7 @@ export const markAttendance = async (req, res) => {
         }
     
         // Verify teacher exists and is approved
-        const teacher = await Teacher.findById(teacher_code); // teacher_code now comes from req.user
+        const teacher = await Teacher.findByTeacherCodeAndSchoolId(teacher_code, school_id);
         if (!teacher) {
           return res.status(404).json({ error: 'Teacher not found' });
         }
@@ -56,16 +59,31 @@ export const markAttendance = async (req, res) => {
       return res.status(403).json({ error: 'Teacher is not approved' });
     }
     
-    // Mark attendance
-    const attendanceResult = await Attendance.markAttendance({
-      student_code,
-      teacher_code,
-      date,
-      status,
-      school_id: school_id || student.school_id,
-      class_id: class_id || student.class_id,
-      local_updated_at
-    });
+    try {
+      // Mark attendance
+      const attendanceResult = await Attendance.markAttendance(db, {
+        student_code,
+        teacher_code,
+        date,
+        status,
+        school_id: school_id,
+        class_id: class_id,
+        local_updated_at,
+        // Default values for new records
+        server_updated_at: null,
+        approved_by: null,
+        conflict_version: 0,
+        is_deleted: 0
+      });
+    } catch (validationError) {
+      if (validationError.message.includes('Invalid date format') ||
+          validationError.message.includes('Cannot mark attendance for future dates') ||
+          validationError.message.includes('Cannot mark attendance for dates older than 30 days') ||
+          validationError.message.includes('Invalid attendance status')) {
+        return res.status(400).json({ error: validationError.message });
+      }
+      throw validationError; // Re-throw other errors to be caught by the outer catch
+    }
     
     // Check if there's a conflict
     if (attendanceResult.conflict) {
@@ -76,9 +94,10 @@ export const markAttendance = async (req, res) => {
     }
     
     // Increment attendance records marked counter
-    await UsageCounterService.incrementCounter(school_id, 'attendance_records_marked', 1);
+    await UsageCounterService.incrementCounter(db, school_id, 'attendance_records_marked', 1);
 
     res.status(200).json(attendanceResult);
+  });
   } catch (error) {
     console.error('Error in markAttendance:', error);
     res.status(500).json({ error: 'Failed to mark attendance' });
@@ -100,7 +119,7 @@ export const markBulkAttendance = async (req, res) => {
       return res.status(400).json({ error: 'Teacher code and School ID are required from authentication token' });
     }    
     // Verify teacher exists and is approved
-    const teacher = await Teacher.findById(teacher_code);
+    const teacher = await Teacher.findByTeacherCodeAndSchoolId(teacher_code, school_id);
     if (!teacher) {
       return res.status(404).json({ error: 'Teacher not found' });
     }
@@ -118,53 +137,95 @@ export const markBulkAttendance = async (req, res) => {
       });
     }
     
-        // Validate each record and ensure student belongs to the school
-        for (const record of records) {
-          if (!record.student_code || !record.status) {
-            return res.status(400).json({
-              error: 'Each record must include student_code and status'
-            });
-          }
-    
-          if (!['present', 'absent', 'late', 'excused'].includes(record.status)) {
-            return res.status(400).json({
-              error: `Invalid status "${record.status}" for student ${record.student_code}`
-            });
-          }
-    
-          // Verify student exists and belongs to the authenticated user's school
-          const student = await Student.findByCode(record.student_code);
-          if (!student) {
-            return res.status(404).json({ error: `Student with code ${record.student_code} not found.` });
-          }
-          if (student.school_id !== school_id) {
-            return res.status(403).json({ error: `Access denied. Student ${record.student_code} does not belong to your school.` });
-          }
-        }    
-    // Mark attendance for all students
-    const results = [];
-    const conflicts = [];
-    
-    for (const record of records) {
-      const result = await Attendance.markAttendance({
-        student_code: record.student_code,
-        teacher_code,
-        date,
-        status: record.status,
-        school_id,
-        class_id,
-        local_updated_at
-      });
-      
-      if (result.conflict) {
-        conflicts.push({
-          student_code: record.student_code,
-          conflict: result.current
-        });
-      } else {
-        results.push(result);
-      }
+        // Validate the date for all records
+    const attendanceDate = new Date(date);
+    if (isNaN(attendanceDate.getTime())) {
+      return res.status(400).json({ error: 'Invalid date format. Please use YYYY-MM-DD format' });
     }
+
+    // Validate date is not in future
+    const currentDate = new Date();
+    if (attendanceDate > currentDate) {
+      return res.status(400).json({ error: 'Cannot mark attendance for future dates' });
+    }
+
+    // Validate date is not too old
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    if (attendanceDate < thirtyDaysAgo) {
+      return res.status(400).json({ error: 'Cannot mark attendance for dates older than 30 days' });
+    }
+
+    // Validate each record and ensure student belongs to the school
+    for (const record of records) {
+      // Basic validation
+      if (!record.student_code || !record.status) {
+        return res.status(400).json({
+          error: 'Each record must include student_code and status'
+        });
+      }
+
+      // Validate status
+      if (!['present', 'absent', 'late', 'excused'].includes(record.status)) {
+        return res.status(400).json({
+          error: `Invalid status "${record.status}" for student ${record.student_code}. Must be one of: present, absent, late, excused`
+        });
+      }
+
+      // Verify student exists and belongs to the authenticated user's school
+      const student = await Student.findByCode(record.student_code);
+      if (!student) {
+        return res.status(404).json({ error: `Student with code ${record.student_code} not found.` });
+      }
+      if (student.school_id !== school_id) {
+        return res.status(403).json({ error: `Access denied. Student ${record.student_code} does not belong to your school.` });
+      }
+
+      // Check for duplicate student codes in the batch
+      const duplicates = records.filter(r => r.student_code === record.student_code);
+      if (duplicates.length > 1) {
+        return res.status(400).json({
+          error: `Duplicate attendance record for student ${record.student_code} in the batch`
+        });
+      }
+    }    
+    // Mark attendance for all students within a transaction
+    const { results, conflicts } = await withTransaction(async (db) => {
+      const results = [];
+      const conflicts = [];
+    
+      for (const record of records) {
+        const result = await Attendance.markAttendance(db, {
+          student_code: record.student_code,
+          teacher_code,
+          date,
+          status: record.status,
+          school_id,
+          class_id,
+          local_updated_at,
+          server_updated_at: null,
+          approved_by: null,
+          conflict_version: 0,
+          is_deleted: 0
+        });
+      
+        if (result.conflict) {
+          conflicts.push({
+            student_code: record.student_code,
+            conflict: result.current
+          });
+        } else {
+          results.push(result);
+        }
+      }
+
+      // Increment attendance records marked counter for successful records
+      if (results.length > 0) {
+        await UsageCounterService.incrementCounter(db, school_id, 'attendance_records_marked', results.length);
+      }
+
+      return { results, conflicts };
+    });
     
     // Log the action
     await AuditLog.log({
@@ -180,19 +241,12 @@ export const markBulkAttendance = async (req, res) => {
     
         // If there are conflicts, return 409 with conflict details
         if (conflicts.length > 0) {
-          // Increment attendance records marked counter for successful records
-          if (results.length > 0) {
-            await UsageCounterService.incrementCounter(school_id, 'attendance_records_marked', results.length);
-          }
           return res.status(409).json({
             error: 'conflict',
             success_count: results.length,
             conflicts
           });
         }
-    
-        // Increment attendance records marked counter for all successful records
-        await UsageCounterService.incrementCounter(school_id, 'attendance_records_marked', results.length);
     
         res.status(200).json(results);  } catch (error) {
     console.error('Error in markBulkAttendance:', error);
@@ -224,16 +278,46 @@ export const getAttendance = async (req, res) => {
 export const updateAttendance = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, date, notes } = req.body;
-    const teacher_code = req.user.teacher_code;
+    const { status, date, notes, approved_by, conflict_version, is_deleted } = req.body;
+    const authenticated_teacher_code = req.user.teacher_code;
+    const authenticated_school_id = req.user.school_id;
+    const authenticated_user_role = req.user.role;
+    const local_updated_at = req.body.local_updated_at || new Date().toISOString();
     
     // Check if attendance record exists
     const existingAttendance = await Attendance.findById(id);
     if (!existingAttendance) {
       return res.status(404).json({ error: 'Attendance record not found' });
     }
+
+    // Authorization: Only headteachers/admins can update attendance for any teacher.
+    // Teachers can only update their own attendance records.
+    if (authenticated_user_role !== 'headteacher' && authenticated_user_role !== 'admin') {
+      if (existingAttendance.teacher_code !== authenticated_teacher_code || existingAttendance.school_id !== authenticated_school_id) {
+        return res.status(403).json({ error: 'Unauthorized: You can only update your own attendance records within your school.' });
+      }
+    }
+
+    // Authorization for approved_by: Only headteachers/admins can set or change approved_by.
+    let final_approved_by = existingAttendance.approved_by;
+    if (approved_by !== undefined) {
+      if (authenticated_user_role === 'headteacher' || authenticated_user_role === 'admin') {
+        final_approved_by = approved_by;
+      } else {
+        return res.status(403).json({ error: 'Unauthorized: Only headteachers or admins can approve attendance records.' });
+      }
+    }
     
-    const updatedAttendance = await Attendance.update(id, { status, date, notes, teacher_code });
+    const updatedAttendance = await Attendance.update(id, { 
+      status, 
+      date, 
+      notes, 
+      teacher_code: authenticated_teacher_code, // Ensure teacher_code is from authenticated user
+      local_updated_at, 
+      approved_by: final_approved_by, 
+      conflict_version: conflict_version || existingAttendance.conflict_version, 
+      is_deleted: is_deleted || existingAttendance.is_deleted
+    });
 
     // Sync to Supabase
     if (req.isSupabaseAvailable) {
@@ -246,8 +330,8 @@ export const updateAttendance = async (req, res) => {
       actor: req.user.id,
       action: 'UPDATE_ATTENDANCE',
       details: JSON.stringify({ 
-        before: { status: existingAttendance.status },
-        after: { status }
+        before: { status: existingAttendance.status, approved_by: existingAttendance.approved_by, conflict_version: existingAttendance.conflict_version, is_deleted: existingAttendance.is_deleted },
+        after: { status, approved_by, conflict_version, is_deleted }
       })
     });
     
@@ -261,11 +345,23 @@ export const updateAttendance = async (req, res) => {
 export const deleteAttendance = async (req, res) => {
   try {
     const { id } = req.params;
+    const authenticated_user_role = req.user.role;
+    const authenticated_school_id = req.user.school_id;
     
     // Check if attendance record exists
     const existingAttendance = await Attendance.findById(id);
     if (!existingAttendance) {
       return res.status(404).json({ error: 'Attendance record not found' });
+    }
+
+    // Authorization: Only headteachers or admins can delete attendance records.
+    if (authenticated_user_role !== 'headteacher' && authenticated_user_role !== 'admin') {
+      return res.status(403).json({ error: 'Unauthorized: Only headteachers or admins can delete attendance records.' });
+    }
+
+    // Ensure the record belongs to the authenticated user's school
+    if (existingAttendance.school_id !== authenticated_school_id) {
+      return res.status(403).json({ error: 'Access denied. Cannot delete attendance record from another school.' });
     }
     
     await Attendance.delete(id);

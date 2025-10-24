@@ -1,11 +1,17 @@
 import express from 'express';
-import ConflictResolver from '../services/conflictResolver.js';
 import SupabaseService from '../services/supabaseService.js';
-import AuditService from '../services/auditService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
+import TransactionService from '../services/transactionService.js';
+import TrackingService from '../services/trackingService.js';
 import { getSupabaseStatus } from '../middleware/supabaseMiddleware.js';
 import { getDbConnection } from '../config/db.js';
 
 const router = express.Router();
+
+// Initialize sync tracking
+ImprovedSyncService.initialize().catch(err => {
+  console.error('Failed to initialize sync service:', err);
+});
 
 /**
  * Trigger manual sync from local to cloud
@@ -22,28 +28,15 @@ router.post('/push', async (req, res) => {
       });
     }
     
-    const result = await SupabaseService.syncPendingChanges();
+    const result = await ImprovedSyncService.processSyncQueue();
     
-    // Check if there were any failures
-    if (result.failed > 0) {
-      res.status(207).json({
-        success: result.success,
-        message: 'Sync to cloud completed with some errors',
-        total: result.total,
-        synced: result.synced,
-        failed: result.failed,
-        by_entity: result.by_entity,
-        errors: result.errors
-      });
-    } else {
-      res.status(200).json({
-        success: true,
-        message: 'Sync to cloud completed',
-        total: result.total,
-        synced: result.synced,
-        by_entity: result.by_entity
-      });
-    }
+    res.json({
+      success: true,
+      message: 'Sync queue processing completed',
+      processed: result.processed,
+      success: result.success,
+      failed: result.failed
+    });
   } catch (error) {
     console.error('Error in sync/push:', error);
     res.status(500).json({ error: 'Failed to sync to cloud', details: error.message });
@@ -76,26 +69,19 @@ router.post('/push/item', async (req, res) => {
       });
     }
     
-    // Use Supabase service to sync this specific item
-    const result = await SupabaseService.syncItem(entity, operation, data);
-    
-    // Log the action
-    await AuditService.logSync({
-      entity,
-      action: `SYNC_${operation.toUpperCase()}`,
-      details: `Synced ${entity} with ID ${data.id || JSON.stringify(data)}`
-    });
+    // Track the change to be synced
+    await ImprovedSyncService.trackChange(entity, data.id, operation, data);
     
     res.status(200).json({
       success: true,
-      message: `Successfully synced ${entity}`,
-      result
+      message: `Change tracked for sync: ${entity} ${operation}`,
+      id: data.id
     });
   } catch (error) {
     console.error('Error in sync/push/item:', error);
     res.status(500).json({
       success: false,
-      error: 'Failed to sync item to cloud',
+      error: 'Failed to track sync item',
       details: error.message
     });
   }
@@ -116,24 +102,48 @@ router.post('/pull', async (req, res) => {
       });
     }
     
-    const result = await ConflictResolver.syncFromCloud();
-    
-    if (result.conflicts && result.conflicts.length > 0) {
-      res.status(200).json({
-        success: true,
-        message: 'Sync from cloud completed with conflicts',
-        conflicts: result.conflicts.length,
-        details: result.conflicts
-      });
-    } else {
-      res.status(200).json({
-        success: true,
-        message: 'Sync from cloud completed successfully'
-      });
-    }
+    const result = await TransactionService.withTransaction(async (db) => {
+      // Get a list of all tables to track changes
+      const tables = ['schools', 'classes', 'teachers_local', 'students_local', 'attendance'];
+      let changes = {};
+
+      // Get timestamps of last syncs
+      for (const table of tables) {
+        const row = await db.get(`SELECT MAX(updated_at) as last_sync FROM ${table}`);
+        changes[table] = row?.last_sync || new Date(0).toISOString();
+      }
+
+      // Pull changes from cloud
+      const pullResult = await SupabaseService.syncFromSupabase();
+      
+      // Track audit for each change
+      if (pullResult.conflicts && pullResult.conflicts.length > 0) {
+        for (const conflict of pullResult.conflicts) {
+          await ImprovedSyncService.trackChange(
+            conflict.entity,
+            conflict.cloud.id,
+            'conflict',
+            {
+              localVersion: conflict.local,
+              cloudVersion: conflict.cloud
+            }
+          );
+        }
+      }
+
+      return pullResult;
+    });
+
+    res.json({
+      success: true,
+      ...result
+    });
   } catch (error) {
-    console.error('Error in sync/pull:', error);
-    res.status(500).json({ error: 'Failed to sync from cloud', details: error.message });
+    console.error('Error pulling changes from cloud:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
   }
 });
 
@@ -142,27 +152,76 @@ router.post('/pull', async (req, res) => {
  * GET /sync/status
  */
 router.get('/status', async (req, res) => {
+  const db = await getDbConnection();
   try {
-    // Get the current Supabase connection status
-    const supabaseStatus = getSupabaseStatus();
+    // Get counts of pending and failed syncs
+    const pending = await db.get('SELECT COUNT(*) as count FROM sync_queue WHERE synced = 0');
+    const failed = await db.get('SELECT COUNT(*) as count FROM sync_queue WHERE sync_attempts >= 3');
     
-    // Get pending sync items count (if needed)
-    const db = await getDbConnection();
-    const pendingCount = await db.get('SELECT COUNT(*) as count FROM audit_logs');
-    await db.close();
-    
-    res.status(200).json({
-      success: true,
-      cloud: {
-        available: supabaseStatus.available,
-        last_checked: supabaseStatus.lastChecked
-      },
-      pending_changes: pendingCount ? pendingCount.count : 0,
-      status: supabaseStatus.available ? 'ready' : 'offline'
+    // Get latest sync timestamps
+    const lastSync = await db.get(`
+      SELECT 
+        MAX(last_attempt) as last_attempt,
+        COUNT(*) as total_syncs,
+        SUM(CASE WHEN synced = 1 THEN 1 ELSE 0 END) as successful_syncs
+      FROM sync_queue
+    `);
+
+    res.json({
+      pendingCount: pending.count,
+      failedCount: failed.count,
+      lastSyncAttempt: lastSync.last_attempt,
+      totalSyncs: lastSync.total_syncs,
+      successfulSyncs: lastSync.successful_syncs,
+      cloudStatus: {
+        available: req.isSupabaseAvailable,
+        lastChecked: getSupabaseStatus().lastChecked
+      }
     });
   } catch (error) {
-    console.error('Error in sync/status:', error);
-    res.status(500).json({ error: 'Failed to get sync status', details: error.message });
+    console.error('Error getting sync status:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  } finally {
+    await db.close();
+  }
+});
+
+/**
+ * Get sync history
+ * GET /sync/history
+ */
+router.get('/history', async (req, res) => {
+  const db = await getDbConnection();
+  try {
+    const { limit = 100, offset = 0 } = req.query;
+
+    const history = await db.all(`
+      SELECT 
+        sync_queue.*,
+        audit_logs_local.details as audit_details
+      FROM sync_queue
+      LEFT JOIN audit_logs_local 
+        ON sync_queue.record_id = audit_logs_local.entity_id 
+        AND sync_queue.table_name = audit_logs_local.entity_type
+      ORDER BY sync_queue.created_at DESC
+      LIMIT ? OFFSET ?
+    `, [limit, offset]);
+
+    res.json({
+      success: true,
+      history
+    });
+  } catch (error) {
+    console.error('Error getting sync history:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  } finally {
+    await db.close();
   }
 });
 

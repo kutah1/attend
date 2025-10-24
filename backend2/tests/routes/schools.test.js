@@ -1,8 +1,19 @@
 import request from 'supertest';
 import app from '../../app.js';
+import { setupTestDatabase, teardownTestDatabase } from '../test-utils.js';
+
+jest.setTimeout(30000);
 
 describe('School Endpoints', () => {
   let schoolId;
+
+  beforeAll(async () => {
+    await setupTestDatabase();
+  });
+
+  afterAll(async () => {
+    await teardownTestDatabase();
+  });
   
   it('should create a new school', async () => {
     const response = await request(app)

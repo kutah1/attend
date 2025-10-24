@@ -1,7 +1,6 @@
 import express from 'express';
 import * as reportController from '../controllers/reportController.js';
 import { requireAuth, requireSchoolAccess } from '../middleware/auth.js';
-import { getDbConnection } from '../config/db.js';
 
 const router = express.Router();
 
@@ -11,18 +10,14 @@ router.use(requireAuth);
 // Get school_id from class_id for school access verification
 router.use('/csv', async (req, res, next) => {
   try {
-    const db = await getDbConnection();
     const { class_id } = req.query;
     
     if (!class_id) {
       return res.status(400).json({ error: 'Class ID is required' });
     }
 
-    // Get school_id for the class
-    const classData = await db.get(
-      'SELECT school_id FROM classes WHERE id = ?',
-      [class_id]
-    );
+    // Get school_id for the class using the Class model
+    const classData = await Class.findById(class_id);
 
     if (!classData) {
       return res.status(404).json({ error: 'Class not found' });

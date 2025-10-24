@@ -9,22 +9,13 @@ import ConflictResolver from '../services/conflictResolver.js';
 
 export const registerTeacher = async (req, res) => {
   try {
-    const { full_name, email, phone, role, school_id, department, password } = req.body;
+    const { first_name, last_name, teacher_code, role, school_id } = req.body;
     
     // Validate input
-    if (!full_name || !email || !school_id) {
+    if (!first_name || !last_name || !teacher_code || !school_id) {
       return res.status(400).json({ 
-        error: 'Teacher full name, email, and school ID are required',
-        field: !full_name ? 'full_name' : !email ? 'email' : 'school_id'
-      });
-    }
-    
-    // Validate email format
-    const emailRegex = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
-    if (!emailRegex.test(email)) {
-      return res.status(400).json({
-        error: 'Please enter a valid email address',
-        field: 'email'
+        error: 'Teacher first name, last name, teacher code, and school ID are required',
+        field: !first_name ? 'first_name' : !last_name ? 'last_name' : !teacher_code ? 'teacher_code' : 'school_id'
       });
     }
     
@@ -43,40 +34,29 @@ export const registerTeacher = async (req, res) => {
       });
     }
     
-    // Check if a teacher with this email already exists
-    const db = await getDbConnection();
-    const existingTeacher = await db.get('SELECT * FROM teachers WHERE email = ? AND school_id = ?', [email, school_id]);
-    await db.close();
+    // Check if a teacher with this teacher_code already exists in this school
+    const existingTeacher = await Teacher.findByTeacherCodeAndSchoolId(teacher_code, school_id);
     
     if (existingTeacher) {
       return res.status(409).json({ 
-        error: 'A teacher with this email already exists in this school',
-        field: 'email' 
+        error: 'A teacher with this teacher code already exists in this school',
+        field: 'teacher_code' 
       });
     }
-    
-    // Validate password strength
-    if (!password || password.length < 8) {
-      return res.status(400).json({
-        error: 'Password must be at least 8 characters long',
-        field: 'password'
-      });
+
+    const allowedRoles = ['teacher', 'headteacher', 'admin']; // Define allowed roles
+    if (role && !allowedRoles.includes(role)) {
+      return res.status(400).json({ error: `Invalid role. Allowed values are: ${allowedRoles.join(', ')}` });
     }
-    
-    // Store PII in the local SQLite database
-    // These PII fields will be excluded during Supabase sync
-    const passwordHash = await bcrypt.hash(password, 10); // Hash the password
     
     try {
       const teacher = await Teacher.create({
-        role: role || 'teacher',
+        teacher_code,
         school_id,
-        user_id: req.user?.id, // Make this optional in case auth middleware isn't enabled
-        full_name,
-        email,
-        phone,
-        department,
-        password_hash: passwordHash // Pass the hashed password
+        first_name,
+        last_name,
+        role: role || 'teacher',
+        approved: 0 // New teachers are unapproved by default
       });
 
       // Sync to Supabase
@@ -91,6 +71,8 @@ export const registerTeacher = async (req, res) => {
         action: 'REGISTER_TEACHER',
         details: JSON.stringify({ 
           teacher_code: teacher.teacher_code,
+          first_name: teacher.first_name,
+          last_name: teacher.last_name,
           role: teacher.role 
         })
       });
@@ -98,11 +80,12 @@ export const registerTeacher = async (req, res) => {
       // Track teacher creation in usage counter
       await UsageCounterService.incrementCounter(school_id, 'teachers_created');
 
-      // Return non-PII data only (ID, teacher_code, role, approved status)
+      // Return non-PII data only (ID, teacher_code, first_name, last_name, role, approved status)
       res.status(201).json({
         id: teacher.id,
         teacher_code: teacher.teacher_code,
-        full_name: teacher.full_name,
+        first_name: teacher.first_name,
+        last_name: teacher.last_name,
         role: teacher.role,
         approved: teacher.approved
       });
@@ -120,12 +103,7 @@ export const registerTeacher = async (req, res) => {
     
     // Provide more specific error messages based on the error type
     if (error.code === 'SQLITE_CONSTRAINT') {
-      if (error.message?.includes('UNIQUE constraint failed: teachers.email')) {
-        return res.status(409).json({ 
-          error: 'A teacher with this email already exists', 
-          field: 'email'
-        });
-      } else if (error.message?.includes('UNIQUE constraint failed: teachers.teacher_code')) {
+      if (error.message?.includes('UNIQUE constraint failed: teachers_local.teacher_code')) {
         return res.status(409).json({ 
           error: 'Teacher code generation failed. Please try again.', 
           field: 'teacher_code'
@@ -185,9 +163,11 @@ export const approveTeacher = async (req, res) => {
       return res.status(404).json({ error: 'Teacher not found' });
     }
     
-    // Only headteachers should approve teachers
-    // In a real app, we would check the user's role from the auth token
-    // For simplicity in this MVP, we'll just assume it's a headteacher
+    // Implement proper role-based access control (RBAC) here.
+    // For example, check if req.user.role is 'headteacher' or 'admin'.
+    if (!req.user || (req.user.role !== 'headteacher' && req.user.role !== 'admin')) {
+      return res.status(403).json({ error: 'Unauthorized: Only headteachers or admins can approve teachers.' });
+    }
     
     const approvedTeacher = await Teacher.approve(id);
 
@@ -217,15 +197,26 @@ export const approveTeacher = async (req, res) => {
 export const updateTeacher = async (req, res) => {
   try {
     const { id } = req.params;
-    const { full_name, email, phone, department } = req.body;
+    const { first_name, last_name, role, approved, is_deleted } = req.body;
     
+    const allowedRoles = ['teacher', 'headteacher', 'admin']; // Define allowed roles
+    if (role && !allowedRoles.includes(role)) {
+      return res.status(400).json({ error: `Invalid role. Allowed values are: ${allowedRoles.join(', ')}` });
+    }
+
     // Check if teacher exists
     const existingTeacher = await Teacher.findById(id);
     if (!existingTeacher) {
       return res.status(404).json({ error: 'Teacher not found' });
     }
     
-    const updatedTeacher = await Teacher.update(id, { full_name, email, phone, department });
+    // Authorization: Only headteachers, admins, or the teacher themselves can update a teacher's profile.
+    // Assuming req.user contains the authenticated user's ID and role.
+    if (!req.user || (req.user.role !== 'headteacher' && req.user.role !== 'admin' && req.user.id !== id)) {
+      return res.status(403).json({ error: "Unauthorized: You do not have permission to update this teacher's profile." });
+    }
+    
+    const updatedTeacher = await Teacher.update(id, { first_name, last_name, role, approved, is_deleted });
 
     // Sync to Supabase
     if (req.isSupabaseAvailable) {
@@ -238,8 +229,8 @@ export const updateTeacher = async (req, res) => {
       actor: req.user.id,
       action: 'UPDATE_TEACHER',
       details: JSON.stringify({ 
-        before: { full_name: existingTeacher.full_name, email: existingTeacher.email },
-        after: { full_name, email }
+        before: { first_name: existingTeacher.first_name, last_name: existingTeacher.last_name, role: existingTeacher.role, approved: existingTeacher.approved, is_deleted: existingTeacher.is_deleted },
+        after: { first_name, last_name, role, approved, is_deleted }
       })
     });
     
@@ -258,6 +249,12 @@ export const deleteTeacher = async (req, res) => {
     const existingTeacher = await Teacher.findById(id);
     if (!existingTeacher) {
       return res.status(404).json({ error: 'Teacher not found' });
+    }
+    
+    // Authorization: Only headteachers or admins can delete a teacher.
+    // Assuming req.user contains the authenticated user's ID and role.
+    if (!req.user || (req.user.role !== 'headteacher' && req.user.role !== 'admin')) {
+      return res.status(403).json({ error: 'Unauthorized: Only headteachers or admins can delete teachers.' });
     }
     
     await Teacher.delete(id);

@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
+import TransactionService from './transactionService.js';
 
 dotenv.config();
 
@@ -66,24 +67,21 @@ class SupabaseService {
         case 'classes':
           return await this.syncClass(data);
         
-        case 'teachers':
+        case 'teachers_cloud':
           return await this.syncTeacher(data);
         
-        case 'students':
+        case 'students_cloud':
           return await this.syncStudent(data);
         
         case 'attendance':
           return await this.syncAttendance(data);
         
-        case 'audit_logs':
-          return await this.syncAuditLog(data);
-          
-        case 'plan_events':
-          return await this.syncPlanEvent(data);
-          
         case 'usage_counters':
           return await this.syncUsageCounter(data);
         
+        case 'attendance_queue':
+          return await this.syncAttendanceQueue(data);
+
         default:
           throw new Error(`Unknown entity type: ${entity}`);
       }
@@ -118,7 +116,9 @@ class SupabaseService {
         name: school.name,
         slug: slug,  // Add required slug field
         plan_code: validPlan,
-        created_at: new Date().toISOString()
+        is_deleted: school.is_deleted || false,
+        created_at: school.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString()
       };
       
       // Check if school already exists with possibly different plan
@@ -136,8 +136,8 @@ class SupabaseService {
         const db = await getDbConnection();
         try {
           await db.run(
-            'UPDATE schools SET plan_code = ? WHERE id = ?',
-            [existingSchool.plan_code, school.id]
+            'UPDATE schools SET plan_code = ?, updated_at = ? WHERE id = ?',
+            [existingSchool.plan_code, new Date().toISOString(), school.id]
           );
         } finally {
           await db.close();
@@ -171,8 +171,13 @@ class SupabaseService {
         id: classData.id,
         school_id: classData.school_id,
         name: classData.name,
-        level: classData.level,
-        created_at: new Date().toISOString()
+        grade: classData.level || null, // Map existing level to grade
+        section: classData.section || null,
+        room: classData.room || null,
+        schedule: classData.schedule || null,
+        is_deleted: classData.is_deleted || false,
+        created_at: classData.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString()
       };
       
       // Insert or update in Supabase
@@ -192,7 +197,7 @@ class SupabaseService {
   static async syncTeacher(teacher) {
     try {
       if (teacher.deleted) {
-        const { error } = await supabase.from('teachers').delete().eq('id', teacher.id);
+        const { error } = await supabase.from('teachers_cloud').delete().eq('id', teacher.id);
         if (error) throw error;
         return { success: true, message: 'Teacher deleted' };
       }
@@ -202,16 +207,18 @@ class SupabaseService {
         id: teacher.id,
         teacher_code: teacher.teacher_code,
         school_id: teacher.school_id,
+        user_id: teacher.user_id || null, // Assuming user_id is passed or null
         role: teacher.role,
-        email: teacher.email,
-        phone: teacher.phone,
         approved: teacher.approved,
-        created_at: new Date().toISOString()
+        department: teacher.department || null,
+        is_deleted: teacher.is_deleted || false,
+        created_at: teacher.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString()
       };
       
       // Insert or update in Supabase
       const { data, error } = await supabase
-        .from('teachers')
+        .from('teachers_cloud')
         .upsert(teacherData, { onConflict: 'id' });
       
       if (error) throw error;
@@ -226,7 +233,7 @@ class SupabaseService {
   static async syncStudent(student) {
     try {
       if (student.deleted) {
-        const { error } = await supabase.from('students').delete().eq('id', student.id);
+        const { error } = await supabase.from('students_cloud').delete().eq('id', student.id);
         if (error) throw error;
         return { success: true, message: 'Student deleted' };
       }
@@ -237,18 +244,16 @@ class SupabaseService {
         student_code: student.student_code,
         class_id: student.class_id,
         school_id: student.school_id,
-        first_name: student.first_name,
-        last_name: student.last_name,
-        dob: student.dob,
-        gender: student.gender,
-        parent_phone: student.parent_phone,
-        active: student.active,
-        created_at: new Date().toISOString()
+        status: student.status || 'enrolled',
+        is_deleted: student.is_deleted || false,
+        enrolled_at: student.enrolled_at || null,
+        created_at: student.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString()
       };
       
       // Insert or update in Supabase
       const { data, error } = await supabase
-        .from('students')
+        .from('students_cloud')
         .upsert(studentData, { onConflict: 'id' });
       
       if (error) throw error;
@@ -276,15 +281,18 @@ class SupabaseService {
         teacher_code: attendance.teacher_code,
         date: attendance.date,
         status: attendance.status,
-        note: attendance.note,
+        notes: attendance.notes,
         local_updated_at: attendance.local_updated_at,
-        server_updated_at: new Date().toISOString()
+        server_updated_at: new Date().toISOString(),
+        approved_by: attendance.approved_by || null,
+        conflict_version: attendance.conflict_version || 0,
+        is_deleted: attendance.is_deleted || false
       };
       
       // Check for conflicts first
       const { data: existingRecord, error: fetchError } = await supabase
         .from('attendance')
-        .select('*')
+        .select('id, local_updated_at, server_updated_at, conflict_version')
         .eq('student_code', attendance.student_code)
         .eq('date', attendance.date)
         .single();
@@ -293,20 +301,33 @@ class SupabaseService {
         throw fetchError;
       }
       
-      // If record exists, check timestamps for conflict resolution
+      // If record exists, check timestamps and conflict_version for conflict resolution
       if (existingRecord) {
-        const existingDate = new Date(existingRecord.local_updated_at);
-        const newDate = new Date(attendance.local_updated_at);
-        
-        // If existing record is newer, we have a conflict
-        if (existingDate > newDate) {
+        const existingConflictVersion = existingRecord.conflict_version || 0;
+        const incomingConflictVersion = attendanceData.conflict_version || 0;
+
+        const existingServerUpdatedAt = new Date(existingRecord.server_updated_at || 0);
+        const incomingServerUpdatedAt = new Date(attendanceData.server_updated_at || 0);
+
+        let existingWins = false;
+
+        if (existingConflictVersion > incomingConflictVersion) {
+          existingWins = true;
+        } else if (existingConflictVersion === incomingConflictVersion) {
+          if (existingServerUpdatedAt > incomingServerUpdatedAt) {
+            existingWins = true;
+          }
+        }
+
+        if (existingWins) {
+          // Existing record in Supabase is newer or has higher version, return conflict
           return {
             conflict: true,
             current: existingRecord
           };
         }
         
-        // If our record is newer or same time, update it
+        // If our record is newer or same time/version, update it
         attendanceData.id = existingRecord.id;
       }
       
@@ -320,98 +341,6 @@ class SupabaseService {
       return { conflict: false, data };
     } catch (error) {
       console.error('Error syncing attendance to Supabase:', error);
-      throw error;
-    }
-  }
-  
-  static async syncAuditLog(logEntry) {
-    try {
-      // Format data for Supabase
-      const logData = {
-        id: logEntry.id || uuidv4(),
-        school_id: logEntry.school_id,
-        actor: logEntry.actor,
-        action: logEntry.action,
-        details: logEntry.details ? JSON.parse(logEntry.details) : {},
-        created_at: logEntry.timestamp || new Date().toISOString()
-      };
-      
-      // First check if this log entry already exists to avoid duplicate key errors
-      const { data: existingLog } = await supabase
-        .from('audit_logs')
-        .select('id')
-        .eq('id', logData.id)
-        .maybeSingle();
-        
-      // If log entry already exists, skip it
-      if (existingLog) {
-        console.log(`Audit log ${logData.id} already exists in Supabase, skipping`);
-        return existingLog;
-      }
-      
-      // Otherwise insert the new log entry
-      const { data, error } = await supabase
-        .from('audit_logs')
-        .insert(logData);
-      
-      if (error) throw error;
-      
-      return data;
-    } catch (error) {
-      console.error('Error syncing audit log to Supabase:', error);
-      throw error;
-    }
-  }
-  
-  /**
-   * Sync a plan event to Supabase
-   * @param {Object} planEvent - Plan event data
-   * @returns {Promise<Object>} Sync result
-   */
-  static async syncPlanEvent(planEvent) {
-    try {
-      // Ensure plan_code is valid ('free' or 'pro')
-      const validPlan = ['free', 'pro'].includes(planEvent.plan_code?.toLowerCase()) 
-        ? planEvent.plan_code.toLowerCase() 
-        : 'free';
-      
-      // Format data for Supabase
-      const planEventData = {
-        id: planEvent.id || uuidv4(),
-        school_id: planEvent.school_id,
-        plan_code: validPlan,
-        processed: planEvent.processed || false,
-        created_at: planEvent.created_at || new Date().toISOString()
-      };
-      
-      // Check if plan event already exists
-      const { data: existingEvent } = await supabase
-        .from('plan_events')
-        .select('id')
-        .eq('id', planEventData.id)
-        .maybeSingle();
-        
-      // If event already exists, update it
-      if (existingEvent) {
-        const { data, error } = await supabase
-          .from('plan_events')
-          .update(planEventData)
-          .eq('id', planEventData.id);
-        
-        if (error) throw error;
-        return data;
-      }
-      
-      // Otherwise insert the new plan event
-      const { data, error } = await supabase
-        .from('plan_events')
-        .insert(planEventData);
-      
-      if (error) throw error;
-      
-      return data;
-    } catch (error) {
-      console.error('Error syncing plan event to Supabase:', error);
       throw error;
     }
   }
@@ -432,7 +361,8 @@ class SupabaseService {
         classes_created: usageCounter.classes_created || 0,
         teachers_created: usageCounter.teachers_created || 0,
         attendance_records_marked: usageCounter.attendance_records_marked || 0,
-        created_at: usageCounter.created_at || new Date().toISOString()
+        created_at: usageCounter.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString() // Added updated_at
       };
       
       // Check if counter record already exists
@@ -470,63 +400,87 @@ class SupabaseService {
     }
   }
 
-  static async syncGamificationLeaderboard(leaderboard) {
+  static async syncAttendanceQueue(queue) {
     try {
-      const leaderboardData = {
-        id: leaderboard.id || uuidv4(),
-        school_id: leaderboard.school_id,
-        leaderboard: leaderboard.leaderboard,
-        created_at: leaderboard.created_at || new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+      const queueData = {
+        id: queue.id || uuidv4(),
+        school_id: queue.school_id,
+        teacher_code: queue.teacher_code,
+        date: queue.date,
+        payload: queue.payload,
+        status: queue.status || 'pending',
+        local_updated_at: queue.local_updated_at || new Date().toISOString(),
+        server_processed_at: queue.server_processed_at || null,
+        error_details: queue.error_details || null,
+        created_at: queue.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString()
       };
 
       const { data, error } = await supabase
-        .from('gamification_leaderboards')
-        .upsert(leaderboardData, { onConflict: 'id' });
+        .from('attendance_queue')
+        .upsert(queueData, { onConflict: 'id' });
 
       if (error) throw error;
 
       return data;
     } catch (error) {
-      console.error('Error syncing gamification leaderboard to Supabase:', error);
-      throw error;
-    }
-  }
-
-  static async syncGamificationChart(chart) {
-    try {
-      const chartData = {
-        id: chart.id || uuidv4(),
-        class_id: chart.class_id,
-        chart_data: chart.chart_data,
-        created_at: chart.created_at || new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-
-      const { data, error } = await supabase
-        .from('gamification_charts')
-        .upsert(chartData, { onConflict: 'id' });
-
-      if (error) throw error;
-
-      return data;
-    } catch (error) {
-      console.error('Error syncing gamification chart to Supabase:', error);
+      console.error('Error syncing attendance queue to Supabase:', error);
       throw error;
     }
   }
   
   // Fetch data from Supabase and sync locally
+  static async syncAuditLog(log) {
+    try {
+      if (!log || !log.school_id || !log.actor || !log.action) {
+        throw new Error('Invalid audit log data');
+      }
+
+      // Format the audit log for Supabase
+      const auditData = {
+        id: log.id,
+        school_id: log.school_id,
+        actor: log.actor,
+        action: log.action,
+        details: log.details,
+        created_at: log.created_at || new Date().toISOString()
+      };
+
+      // Insert into Supabase
+      const { data, error } = await supabase
+        .from('audit_logs')
+        .upsert(auditData, { onConflict: 'id' });
+
+      if (error) throw error;
+      return data;
+    } catch (error) {
+      console.error('Error syncing audit log to Supabase:', error);
+      // Don't throw error to prevent disrupting the main flow
+      return null;
+    }
+  }
+
+  static async _getLastSyncedAt(db, tableName) {
+    const row = await db.get('SELECT last_synced_at FROM last_sync_timestamps WHERE table_name = ?', [tableName]);
+    return row ? row.last_synced_at : new Date(0).toISOString(); // Return epoch if never synced
+  }
+
+  static async _setLastSyncedAt(db, tableName, timestamp) {
+    await db.run(
+      'INSERT INTO last_sync_timestamps (table_name, last_synced_at) VALUES (?, ?) ON CONFLICT(table_name) DO UPDATE SET last_synced_at = ?',
+      [tableName, timestamp, timestamp]
+    );
+  }
+
   static async syncFromSupabase() {
     const db = await getDbConnection();
-    
     try {
-      await db.run('BEGIN TRANSACTION');
-      
       // Sync schools
+      const lastSchoolSync = await this._getLastSyncedAt(db, 'schools');
       const { data: schools, error: schoolsError } = await supabase
         .from('schools')
-        .select('*');
+        .select('*')
+        .gte('updated_at', lastSchoolSync);
       
       if (schoolsError) throw schoolsError;
       
@@ -535,8 +489,8 @@ class SupabaseService {
         
         if (!localSchool) {
           await db.run(
-            'INSERT INTO schools (id, name, plan_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-            [school.id, school.name, school.plan_code, school.created_at, school.updated_at]
+            'INSERT INTO schools (id, name, slug, plan_code, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [school.id, school.name, school.slug, school.plan_code, school.is_deleted, school.created_at, school.updated_at]
           );
         } else {
           const localDate = new Date(localSchool.updated_at);
@@ -545,24 +499,27 @@ class SupabaseService {
           if (cloudDate > localDate) {
             // Cloud is newer, update local
             await db.run(
-              'UPDATE schools SET name = ?, plan_code = ?, updated_at = ? WHERE id = ?',
-              [school.name, school.plan_code, school.updated_at, school.id]
+              'UPDATE schools SET name = ?, slug = ?, plan_code = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+              [school.name, school.slug, school.plan_code, school.is_deleted, school.updated_at, school.id]
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            conflicts.push({
-              entity: 'school',
-              local: localSchool,
-              cloud: school
-            });
+            // conflicts.push({
+            //   entity: 'school',
+            //   local: localSchool,
+            //   cloud: school
+            // });
           }
         }
       }
+      await this._setLastSyncedAt(db, 'schools', new Date().toISOString());
       
       // Sync classes
+      const lastClassSync = await this._getLastSyncedAt(db, 'classes');
       const { data: classes, error: classesError } = await supabase
         .from('classes')
-        .select('*');
+        .select('*')
+        .gte('updated_at', lastClassSync);
       
       if (classesError) throw classesError;
       
@@ -571,8 +528,8 @@ class SupabaseService {
         
         if (!localClass) {
           await db.run(
-            'INSERT INTO classes (id, name, school_id, level, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [cls.id, cls.name, cls.school_id, cls.level, cls.created_at, cls.updated_at]
+            'INSERT INTO classes (id, name, school_id, grade, section, room, schedule, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [cls.id, cls.name, cls.school_id, cls.grade, cls.section, cls.room, cls.schedule, cls.is_deleted, cls.created_at, cls.updated_at]
           );
         } else {
           const localDate = new Date(localClass.updated_at);
@@ -581,34 +538,37 @@ class SupabaseService {
           if (cloudDate > localDate) {
             // Cloud is newer, update local
             await db.run(
-              'UPDATE classes SET name = ?, school_id = ?, level = ?, updated_at = ? WHERE id = ?',
-              [cls.name, cls.school_id, cls.level, cls.updated_at, cls.id]
+              'UPDATE classes SET name = ?, school_id = ?, grade = ?, section = ?, room = ?, schedule = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+              [cls.name, cls.school_id, cls.grade, cls.section, cls.room, cls.schedule, cls.is_deleted, cls.updated_at, cls.id]
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            conflicts.push({
-              entity: 'class',
-              local: localClass,
-              cloud: cls
-            });
+            // conflicts.push({
+            //   entity: 'class',
+            //   local: localClass,
+            //   cloud: cls
+            // });
           }
         }
       }
+      await this._setLastSyncedAt(db, 'classes', new Date().toISOString());
       
       // Sync teachers (cloud data)
+      const lastTeacherSync = await this._getLastSyncedAt(db, 'teachers_cloud');
       const { data: teachers, error: teachersError } = await supabase
         .from('teachers_cloud')
-        .select('*');
+        .select('*')
+        .gte('updated_at', lastTeacherSync);
       
       if (teachersError) throw teachersError;
       
       for (const teacher of teachers) {
-        const localTeacher = await db.get('SELECT * FROM teachers WHERE id = ?', [teacher.id]);
+        const localTeacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [teacher.id]);
         
         if (!localTeacher) {
           await db.run(
-            'INSERT INTO teachers (id, teacher_code, role, school_id, approved, email, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [teacher.id, teacher.teacher_code, teacher.role, teacher.school_id, teacher.approved, teacher.email, teacher.phone, teacher.created_at, teacher.updated_at]
+            'INSERT INTO teachers_local (id, teacher_code, school_id, first_name, last_name, role, approved, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [teacher.id, teacher.teacher_code, teacher.school_id, teacher.first_name || '', teacher.last_name || '', teacher.role, teacher.approved, teacher.is_deleted, teacher.created_at, teacher.updated_at]
           );
         } else {
           const localDate = new Date(localTeacher.updated_at);
@@ -617,34 +577,37 @@ class SupabaseService {
           if (cloudDate > localDate) {
             // Cloud is newer, update local
             await db.run(
-              'UPDATE teachers SET teacher_code = ?, role = ?, school_id = ?, approved = ?, email = ?, phone = ?, updated_at = ? WHERE id = ?',
-              [teacher.teacher_code, teacher.role, teacher.school_id, teacher.approved, teacher.email, teacher.phone, teacher.updated_at, teacher.id]
+              'UPDATE teachers_local SET teacher_code = ?, school_id = ?, first_name = ?, last_name = ?, role = ?, approved = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+              [teacher.teacher_code, teacher.school_id, teacher.first_name || '', teacher.last_name || '', teacher.role, teacher.approved, teacher.is_deleted, teacher.updated_at, teacher.id]
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            conflicts.push({
-              entity: 'teacher',
-              local: localTeacher,
-              cloud: teacher
-            });
+            // conflicts.push({
+            //   entity: 'teacher',
+            //   local: localTeacher,
+            //   cloud: teacher
+            // });
           }
         }
       }
+      await this._setLastSyncedAt(db, 'teachers_cloud', new Date().toISOString());
       
       // Sync students
+      const lastStudentSync = await this._getLastSyncedAt(db, 'students_cloud');
       const { data: students, error: studentsError } = await supabase
         .from('students_cloud')
-        .select('*');
+        .select('*')
+        .gte('updated_at', lastStudentSync);
       
       if (studentsError) throw studentsError;
       
       for (const student of students) {
-        const localStudent = await db.get('SELECT * FROM students WHERE id = ?', [student.id]);
+        const localStudent = await db.get('SELECT * FROM students_local WHERE id = ?', [student.id]);
         
         if (!localStudent) {
           await db.run(
-            'INSERT INTO students (id, student_code, class_id, school_id, first_name, last_name, dob, gender, parent_phone, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [student.id, student.student_code, student.class_id, student.school_id, student.first_name, student.last_name, student.dob, student.gender, student.parent_phone, student.active, student.created_at, student.updated_at]
+            'INSERT INTO students_local (id, student_code, class_id, school_id, first_name, last_name, status, is_deleted, enrolled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [student.id, student.student_code, student.class_id, student.school_id, student.first_name || '', student.last_name || '', student.status, student.is_deleted, student.enrolled_at, student.created_at, student.updated_at]
           );
         } else {
           const localDate = new Date(localStudent.updated_at);
@@ -653,24 +616,27 @@ class SupabaseService {
           if (cloudDate > localDate) {
             // Cloud is newer, update local
             await db.run(
-              'UPDATE students SET student_code = ?, class_id = ?, school_id = ?, first_name = ?, last_name = ?, dob = ?, gender = ?, parent_phone = ?, active = ?, updated_at = ? WHERE id = ?',
-              [student.student_code, student.class_id, student.school_id, student.first_name, student.last_name, student.dob, student.gender, student.parent_phone, student.active, student.updated_at, student.id]
+              'UPDATE students_local SET student_code = ?, class_id = ?, school_id = ?, first_name = ?, last_name = ?, status = ?, is_deleted = ?, enrolled_at = ?, updated_at = ? WHERE id = ?',
+              [student.student_code, student.class_id, student.school_id, student.first_name || '', student.last_name || '', student.status, student.is_deleted, student.enrolled_at, student.updated_at, student.id]
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            conflicts.push({
-              entity: 'student',
-              local: localStudent,
-              cloud: student
-            });
+            // conflicts.push({
+            //   entity: 'student',
+            //   local: localStudent,
+            //   cloud: student
+            // });
           }
         }
       }
+      await this._setLastSyncedAt(db, 'students_cloud', new Date().toISOString());
       
       // Sync attendance (with conflict resolution)
+      const lastAttendanceSync = await this._getLastSyncedAt(db, 'attendance');
       const { data: attendanceRecords, error: attendanceError } = await supabase
         .from('attendance')
-        .select('*');
+        .select('*')
+        .gte('updated_at', lastAttendanceSync);
       
       if (attendanceError) throw attendanceError;
       
@@ -678,43 +644,42 @@ class SupabaseService {
       
       for (const record of attendanceRecords) {
         const localRecord = await db.get(
-          'SELECT * FROM attendance WHERE student_code = ? AND date = ?',
-          [record.student_code, record.date]
+          'SELECT * FROM attendance WHERE student_code = ? AND date = ? AND school_id = ?',
+          [record.student_code, record.date, record.school_id]
         );
         
         if (!localRecord) {
           await db.run(
-            'INSERT INTO attendance (id, student_code, teacher_code, date, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [record.id, record.student_code, record.teacher_code, record.date, record.status, record.local_updated_at]
+            'INSERT INTO attendance (id, school_id, class_id, student_code, teacher_code, date, status, notes, local_updated_at, server_updated_at, approved_by, conflict_version, is_deleted, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [record.id, record.school_id, record.class_id, record.student_code, record.teacher_code, record.date, record.status, record.notes, record.local_updated_at, record.server_updated_at, record.approved_by, record.conflict_version, record.is_deleted, record.updated_at]
           );
         } else {
-          const localDate = new Date(localRecord.local_updated_at);
-          const cloudDate = new Date(record.local_updated_at);
+          const localConflictVersion = localRecord.conflict_version || 0;
+          const cloudConflictVersion = record.conflict_version || 0;
+
+          const localServerUpdatedAt = new Date(localRecord.server_updated_at || 0);
+          const cloudServerUpdatedAt = new Date(record.server_updated_at || 0);
+
+          let cloudWins = false;
+
+          if (cloudConflictVersion > localConflictVersion) {
+            cloudWins = true;
+          } else if (cloudConflictVersion === localConflictVersion) {
+            if (cloudServerUpdatedAt > localServerUpdatedAt) {
+              cloudWins = true;
+            }
+          }
           
-          if (cloudDate > localDate) {
-            // Cloud is newer, update local
+          if (cloudWins) {
+            // Cloud is newer or has higher version, update local
             await db.run(
-              'UPDATE attendance SET status = ?, teacher_code = ?, updated_at = ? WHERE id = ?',
-              [record.status, record.teacher_code, record.local_updated_at, localRecord.id]
+              'UPDATE attendance SET school_id = ?, class_id = ?, student_code = ?, teacher_code = ?, date = ?, status = ?, notes = ?, local_updated_at = ?, server_updated_at = ?, approved_by = ?, conflict_version = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+              [record.school_id, record.class_id, record.student_code, record.teacher_code, record.date, record.status, record.notes, record.local_updated_at, record.server_updated_at, record.approved_by, record.conflict_version, record.is_deleted, record.updated_at, localRecord.id]
             );
             
             // Log the change in audit log
-            await db.run(
-              'INSERT INTO audit_logs (id, school_id, actor, action, details) VALUES (?, ?, ?, ?, ?)',
-              [
-                uuidv4(),
-                record.school_id,
-                'system',
-                'CLOUD_SYNC_UPDATE',
-                JSON.stringify({
-                  old_status: localRecord.status,
-                  new_status: record.status,
-                  student_code: record.student_code,
-                  date: record.date
-                })
-              ]
-            );
-          } else if (cloudDate < localDate) {
+            // Removed audit_logs insertion as it's not in the Cloud schema
+          } else if (!cloudWins && (localConflictVersion > cloudConflictVersion || (localConflictVersion === cloudConflictVersion && localServerUpdatedAt > cloudServerUpdatedAt))) {
             // Local is newer, track for upload in next sync
             conflicts.push({
               local: localRecord,
@@ -723,382 +688,45 @@ class SupabaseService {
           }
         }
       }
+      await this._setLastSyncedAt(db, 'attendance', new Date().toISOString());
 
-      // Sync gamification leaderboards
-      const { data: leaderboards, error: leaderboardsError } = await supabase
-        .from('gamification_leaderboards')
-        .select('*');
+      // Sync attendance queue
+      const lastAttendanceQueueSync = await this._getLastSyncedAt(db, 'attendance_queue');
+      const { data: attendanceQueues, error: attendanceQueueError } = await supabase
+        .from('attendance_queue')
+        .select('*')
+        .gte('updated_at', lastAttendanceQueueSync);
 
-      if (leaderboardsError) throw leaderboardsError;
+      if (attendanceQueueError) throw attendanceQueueError;
 
-      for (const leaderboard of leaderboards) {
-        const localLeaderboard = await db.get('SELECT * FROM gamification_leaderboards WHERE id = ?', [leaderboard.id]);
+      for (const queue of attendanceQueues) {
+        const localQueue = await db.get('SELECT * FROM attendance_queue_local WHERE id = ?', [queue.id]);
 
-        if (!localLeaderboard) {
+        if (!localQueue) {
           await db.run(
-            'INSERT INTO gamification_leaderboards (id, school_id, leaderboard, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-            [leaderboard.id, leaderboard.school_id, leaderboard.leaderboard, leaderboard.created_at, leaderboard.updated_at]
+            'INSERT INTO attendance_queue_local (id, school_id, teacher_code, date, payload, is_synced, sync_attempt_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [queue.id, queue.school_id, queue.teacher_code, queue.date, JSON.stringify(queue.payload), queue.is_synced, queue.sync_attempt_count, queue.created_at, queue.updated_at]
           );
-        } else if (new Date(localLeaderboard.updated_at) < new Date(leaderboard.updated_at)) {
+        } else if (new Date(localQueue.updated_at) < new Date(queue.updated_at)) {
           await db.run(
-            'UPDATE gamification_leaderboards SET leaderboard = ?, updated_at = ? WHERE id = ?',
-            [leaderboard.leaderboard, leaderboard.updated_at, leaderboard.id]
-          );
-        }
-      }
-
-      // Sync gamification charts
-      const { data: charts, error: chartsError } = await supabase
-        .from('gamification_charts')
-        .select('*');
-
-      if (chartsError) throw chartsError;
-
-      for (const chart of charts) {
-        const localChart = await db.get('SELECT * FROM gamification_charts WHERE id = ?', [chart.id]);
-
-        if (!localChart) {
-          await db.run(
-            'INSERT INTO gamification_charts (id, class_id, chart_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-            [chart.id, chart.class_id, chart.chart_data, chart.created_at, chart.updated_at]
-          );
-        } else if (new Date(localChart.updated_at) < new Date(chart.updated_at)) {
-          await db.run(
-            'UPDATE gamification_charts SET chart_data = ?, updated_at = ? WHERE id = ?',
-            [chart.chart_data, chart.updated_at, chart.id]
+            'UPDATE attendance_queue_local SET school_id = ?, teacher_code = ?, date = ?, payload = ?, is_synced = ?, sync_attempt_count = ?, updated_at = ? WHERE id = ?',
+            [queue.school_id, queue.teacher_code, queue.date, JSON.stringify(queue.payload), queue.is_synced, queue.sync_attempt_count, queue.updated_at, queue.id]
           );
         }
       }
-      
-      await db.run('COMMIT');
+      await this._setLastSyncedAt(db, 'attendance_queue', new Date().toISOString());
       
       return {
         success: true,
         conflicts
       };
-    } catch (error) {
-      await db.run('ROLLBACK');
-      console.error('Error syncing from Supabase:', error);
-      throw error;
-    } finally {
+    }
+    finally {
       await db.close();
     }
   }
   
-  // Upload pending changes to Supabase
-  static async syncPendingChanges() {
-    const db = await getDbConnection();
-    
-    try {
-      let totalCount = 0;
-      let successCount = 0;
-      let errorCount = 0;
-      let errors = [];
-      let syncedEntities = {
-        schools: 0,
-        classes: 0,
-        teachers: 0,
-        students: 0,
-        attendance: 0,
-        auditLogs: 0,
-        planEvents: 0,
-        usageCounters: 0
-      };
 
-      console.log('Starting comprehensive sync to Supabase...');
-      
-      // 1. Sync Schools FIRST (since other entities depend on them)
-      console.log('Syncing schools...');
-      const schools = await db.all('SELECT * FROM schools');
-      totalCount += schools.length;
-      
-      // Use Promise.all for schools to make sure they're all synced before proceeding to dependent entities
-      const schoolResults = await Promise.allSettled(
-        schools.map(async (school) => {
-          try {
-            await this.syncSchool(school);
-            return { success: true, id: school.id };
-          } catch (err) {
-            console.error(`Failed to sync school ${school.id}:`, err.message);
-            return { success: false, id: school.id, error: err.message };
-          }
-        })
-      );
-      
-      // Process school sync results
-      const successfulSchoolIds = [];
-      schoolResults.forEach(result => {
-        if (result.value.success) {
-          successCount++;
-          syncedEntities.schools++;
-          successfulSchoolIds.push(result.value.id);
-        } else {
-          errorCount++;
-          errors.push({
-            entity: 'school',
-            id: result.value.id,
-            error: result.value.error
-          });
-        }
-      });
-      
-      // Wait a second to ensure schools are committed in Supabase
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      // 2. Sync Classes - only for schools that were successfully synced
-      console.log('Syncing classes...');
-      const classes = await db.all('SELECT * FROM classes WHERE school_id IN (' + 
-        successfulSchoolIds.map(() => '?').join(',') + ')', 
-        [...successfulSchoolIds]
-      );
-      totalCount += classes.length;
-      
-      // Track successfully synced class IDs for student sync later
-      const successfulClassIds = [];
-      
-      for (const cls of classes) {
-        try {
-          await this.syncClass(cls);
-          successCount++;
-          syncedEntities.classes++;
-          successfulClassIds.push(cls.id);
-        } catch (err) {
-          console.error(`Failed to sync class ${cls.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'class',
-            id: cls.id,
-            error: err.message
-          });
-        }
-      }
-      
-      // Wait a moment to ensure classes are committed
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      // 3. Sync Teachers - only for schools that were successfully synced
-      console.log('Syncing teachers...');
-      const teachers = await db.all('SELECT * FROM teachers WHERE school_id IN (' + 
-        successfulSchoolIds.map(() => '?').join(',') + ')', 
-        [...successfulSchoolIds]
-      );
-      totalCount += teachers.length;
-      
-      for (const teacher of teachers) {
-        try {
-          await this.syncTeacher(teacher);
-          successCount++;
-          syncedEntities.teachers++;
-        } catch (err) {
-          console.error(`Failed to sync teacher ${teacher.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'teacher',
-            id: teacher.id,
-            error: err.message
-          });
-        }
-      }
-      
-      // 4. Sync Students - only with valid school and class references
-      console.log('Syncing students...');
-      let studentsQuery = 'SELECT * FROM students WHERE school_id IN (' + 
-        successfulSchoolIds.map(() => '?').join(',') + ')';
-      let queryParams = [...successfulSchoolIds];
-      
-      if (successfulClassIds.length > 0) {
-        studentsQuery += ' AND (class_id IS NULL OR class_id IN (' + 
-          successfulClassIds.map(() => '?').join(',') + '))';
-        queryParams = [...queryParams, ...successfulClassIds];
-      } else {
-        studentsQuery += ' AND class_id IS NULL';
-      }
-      
-      const students = await db.all(studentsQuery, queryParams);
-      totalCount += students.length;
-      
-      for (const student of students) {
-        try {
-          await this.syncStudent(student);
-          successCount++;
-          syncedEntities.students++;
-        } catch (err) {
-          console.error(`Failed to sync student ${student.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'student',
-            id: student.id,
-            error: err.message
-          });
-        }
-      }
-      
-      // 5. Sync Attendance - only with valid student references
-      console.log('Syncing attendance...');
-      const studentCodes = students.map(s => s.student_code);
-      
-      let attendanceQuery = 'SELECT * FROM attendance';
-      if (studentCodes.length > 0) {
-        attendanceQuery += ' WHERE student_code IN (' + 
-          studentCodes.map(() => '?').join(',') + ')';
-      } else {
-        // No valid students to reference, skip attendance
-        console.log('No valid students to reference, skipping attendance');
-      }
-      
-      const attendanceRecords = studentCodes.length > 0 ? 
-        await db.all(attendanceQuery, studentCodes) : [];
-      totalCount += attendanceRecords.length;
-      
-      for (const record of attendanceRecords) {
-        try {
-          await this.syncAttendance(record);
-          successCount++;
-          syncedEntities.attendance++;
-        } catch (err) {
-          console.error(`Failed to sync attendance record ${record.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'attendance',
-            id: record.id,
-            error: err.message
-          });
-        }
-      }
-      
-      // 6. Sync Audit Logs
-      console.log('Syncing audit logs...');
-      const auditLogs = await db.all('SELECT * FROM audit_logs');
-      totalCount += auditLogs.length;
-      
-      for (const log of auditLogs) {
-        try {
-          await this.syncAuditLog(log);
-          successCount++;
-          syncedEntities.auditLogs++;
-        } catch (err) {
-          console.error(`Failed to sync audit log ${log.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'auditLog',
-            id: log.id,
-            error: err.message
-          });
-        }
-      }
-      
-      // 7. Sync Plan Events - these should be linked to valid schools
-      console.log('Syncing plan events...');
-      const planEvents = await db.all('SELECT * FROM plan_events WHERE school_id IN (' + 
-        successfulSchoolIds.map(() => '?').join(',') + ')', 
-        [...successfulSchoolIds]
-      );
-      totalCount += planEvents.length;
-      
-      for (const event of planEvents) {
-        try {
-          await this.syncPlanEvent(event);
-          successCount++;
-          syncedEntities.planEvents++;
-        } catch (err) {
-          console.error(`Failed to sync plan event ${event.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'planEvent',
-            id: event.id,
-            error: err.message
-          });
-        }
-      }
-      
-      // 8. Sync Usage Counters - these should be linked to valid schools
-      console.log('Syncing usage counters...');
-      const usageCounters = await db.all('SELECT * FROM usage_counters WHERE school_id IN (' + 
-        successfulSchoolIds.map(() => '?').join(',') + ')', 
-        [...successfulSchoolIds]
-      );
-      totalCount += usageCounters.length;
-      
-      for (const counter of usageCounters) {
-        try {
-          await this.syncUsageCounter(counter);
-          successCount++;
-          syncedEntities.usageCounters++;
-        } catch (err) {
-          console.error(`Failed to sync usage counter ${counter.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'usageCounter',
-            id: counter.id,
-            error: err.message
-          });
-        }
-      }
-
-      // 9. Sync Gamification Leaderboards
-      console.log('Syncing gamification leaderboards...');
-      const leaderboards = await db.all('SELECT * FROM gamification_leaderboards');
-      totalCount += leaderboards.length;
-
-      for (const leaderboard of leaderboards) {
-        try {
-          await this.syncGamificationLeaderboard(leaderboard);
-          successCount++;
-          syncedEntities.gamification_leaderboards++;
-        } catch (err) {
-          console.error(`Failed to sync gamification leaderboard ${leaderboard.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'gamification_leaderboard',
-            id: leaderboard.id,
-            error: err.message
-          });
-        }
-      }
-
-      // 10. Sync Gamification Charts
-      console.log('Syncing gamification charts...');
-      const charts = await db.all('SELECT * FROM gamification_charts');
-      totalCount += charts.length;
-
-      for (const chart of charts) {
-        try {
-          await this.syncGamificationChart(chart);
-          successCount++;
-          syncedEntities.gamification_charts++;
-        } catch (err) {
-          console.error(`Failed to sync gamification chart ${chart.id}:`, err.message);
-          errorCount++;
-          errors.push({
-            entity: 'gamification_chart',
-            id: chart.id,
-            error: err.message
-          });
-        }
-      }
-      
-      console.log('Sync completed. Results:', {
-        total: totalCount,
-        success: successCount,
-        failed: errorCount,
-        byEntity: syncedEntities
-      });
-      
-      return { 
-        success: errorCount === 0,
-        total: totalCount,
-        synced: successCount,
-        failed: errorCount,
-        by_entity: syncedEntities,
-        errors: errors.length > 0 ? errors : undefined
-      };
-    } catch (error) {
-      console.error('Error syncing pending changes:', error);
-      throw error;
-    } finally {
-      await db.close();
-    }
-  }
   
   // Test Supabase connection
   static async testConnection() {

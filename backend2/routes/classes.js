@@ -1,5 +1,6 @@
 import express from 'express';
 import * as classController from '../controllers/classController.js';
+import { requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -16,6 +17,9 @@ router.get('/:id', classController.getClassById);
 router.put('/:id', classController.updateClass);
 
 // Delete a class
-router.delete('/:id', classController.deleteClass);
+router.delete('/:id', requireAuth, classController.deleteClass);
+
+// Export students by class
+router.get('/:id/students/export', classController.exportStudentsByClass);
 
 export default router;

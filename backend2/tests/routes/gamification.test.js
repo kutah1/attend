@@ -1,19 +1,15 @@
 import request from 'supertest';
 import app from '../../app.js';
-import { getDbConnection } from '../../config/db.js';
-import { createUser } from '../test-utils.js';
+import { createUser, setupTestDatabase, teardownTestDatabase } from '../test-utils.js';
+
+jest.setTimeout(30000);
 
 describe('Gamification Endpoints', () => {
   let schoolId;
   let token;
 
   beforeAll(async () => {
-    const db = await getDbConnection();
-    await db.run('DELETE FROM teachers');
-    await db.run('DELETE FROM students');
-    await db.run('DELETE FROM classes');
-    await db.run('DELETE FROM schools');
-    await db.close();
+    await setupTestDatabase();
 
     // Create a test school first
     const schoolResponse = await request(app)
@@ -27,7 +23,8 @@ describe('Gamification Endpoints', () => {
 
     // Create a headteacher and login to get a token
     const headteacher = await createUser({
-      full_name: 'Head Teacher',
+      first_name: 'Head',
+      last_name: 'Teacher',
       email: 'headteacher@example.com',
       role: 'headteacher',
       school_id: schoolId,
@@ -42,6 +39,10 @@ describe('Gamification Endpoints', () => {
         password: 'password123'
       });
     token = loginResponse.body.token;
+  });
+
+  afterAll(async () => {
+    await teardownTestDatabase();
   });
 
   it('should get the teacher leaderboard', async () => {

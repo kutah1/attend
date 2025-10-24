@@ -1,9 +1,9 @@
-�
-�
+
+
  README.md — Attendance App MVP 
 (Backend) 
-�
-�
+
+
  Project Goal 
 Build an MVP Attendance Management System for schools, designed to be privacy-first, 
 local-first, and cloud-ready. 
@@ -13,16 +13,16 @@ local-first, and cloud-ready.
 ● Cloud Sync: Supabase (encrypted sync, non-PII only in MVP) 
 The goal is to allow schools to manage teachers, students, classes, and attendance with 
 approval flows and conflict resolution. 
-�
-�
+
+
  Architecture 
 ● Local-first: Data is stored in SQLite3 on device. 
 ● Cloud sync: Supabase stores non-PII only. 
 ● Privacy: Teacher/headteacher PII remains local only. 
 ● Conflict resolution: Latest update wins, with audit logs. 
 ● Backup: Weekly CSV export/restore. 
-�
-�
+
+
  Repo Structure 
 attendance-backend/ 
 │── package.json 
@@ -43,8 +43,8 @@ attendance-backend/
 # Conflict resolution, sync 
 # Unit tests 
 # This file 
-�
-�
+
+
  Packages 
 Install dependencies: 
 npm install express sqlite3 dotenv cors nodemon 
@@ -55,8 +55,8 @@ npm install --save-dev jest supertest
 ● cors → cross-origin 
 ● nodemon → hot reload 
 ● jest + supertest → unit testing 
-�
-�
+
+
  Database Schema (Normalized) 
 schools 
 ● id (PK) 
@@ -92,8 +92,8 @@ audit_logs
 ● action 
 ● details 
 ● timestamp 
-�
-�
+
+
  Stage Plan 
 Stage 0 — Setup & Health Check 
 ● Initialize project with npm init. 
@@ -150,23 +150,23 @@ Stage 5 — Gamification & Analytics
 ● CSV export/import works. 
 ● Reports return correct aggregates. 
 ● Unit tests ≥ 60% coverage. 
-�
-�
+
+
  Deliverables 
 ● Backend API (Node.js + Express + SQLite3) 
 ● Postman collection (all endpoints) 
 ● Jest test suite 
 ● Example CSV exports 
 ● Documentation in README.md 
-�
-�
+
+
  Testing 
 Run tests: 
 npm test 
 Run dev server: 
 npm run dev 
-�
-�
+
+
  This README is your AI playbook. 
 Every time you need AI to help, just copy the relevant stage section into a prompt. Example: 
 “Generate Express routes + controllers for Stage 1 (CRUD + Approval). Use SQLite3. Validate 

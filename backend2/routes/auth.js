@@ -4,6 +4,9 @@ import * as authController from '../controllers/authController.js';
 
 const router = express.Router();
 
+// Register a new headteacher (with school creation)
+router.post('/register/headteacher', authController.createHeadteacher);
+
 // Login endpoint
 router.post('/login', authController.login);
 

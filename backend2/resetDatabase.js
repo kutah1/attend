@@ -3,67 +3,93 @@
  * 
  * This script completely resets the database by:
  * 1. Deleting the current database file
- * 2. Reinitializing the schema
- * 3. Optionally generating fresh test data
+ * 2. Running all migrations to create schema
+ * 3. Generating test data
  */
 
-import fs from 'fs';
+import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { initDatabase } from './config/db.js';
+import { getDbConnection } from './config/db.js';
+import { generateTestData } from './generateTestData.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const dbPath = path.resolve(__dirname, 'attendance.db');
-
-// Get command line args
-const args = process.argv.slice(2);
-const generateData = args.includes('--with-data');
 
 async function resetDatabase() {
   console.log('🚀 Database Reset Utility');
   console.log('----------------------------------------');
   
+  // Path to database file and data directory
+  const dataDir = path.resolve(__dirname, 'data');
+  const dbPath = path.resolve(dataDir, 'attendance.db');
+  
   try {
-    // Step 1: Check if database file exists and delete it
-    if (fs.existsSync(dbPath)) {
-      console.log(`Found database at: ${dbPath}`);
-      console.log('Deleting existing database file...');
-      fs.unlinkSync(dbPath);
-      console.log('✅ Database file deleted successfully');
-    } else {
-      console.log('No existing database file found, will create new one');
+    // Create data directory if it doesn't exist
+    await fs.mkdir(dataDir, { recursive: true });
+    
+    // Delete existing database if it exists
+    try {
+      await fs.unlink(dbPath);
+      console.log('✅ Existing database deleted');
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      console.log('No existing database found');
     }
     
-    // Step 2: Initialize the database with fresh schema
-    console.log('\nInitializing database schema...');
-    await initDatabase();
-    console.log('✅ Database schema initialized successfully');
+    // Let the db connection create a new database file
+    const db = await getDbConnection();
+    console.log('✅ New database file created');
     
-    // Step 3: Generate test data if requested
-    if (generateData) {
+    try {
+      // Run all migrations
+      const migrations = await fs.readdir(path.resolve(__dirname, 'migrations'));
+      const sqlMigrations = migrations
+        .filter(file => file.endsWith('.sql'))
+        .sort(); // Ensure ordered execution
+      
+      console.log(`Found ${sqlMigrations.length} SQL migrations to run`);
+      
+      for (const migration of sqlMigrations) {
+        console.log(`Running migration: ${migration}`);
+        const sql = await fs.readFile(
+          path.resolve(__dirname, 'migrations', migration),
+          'utf8'
+        );
+        
+        // Split SQL into individual statements
+        const statements = sql
+          .split(';')
+          .map(s => s.trim())
+          .filter(s => s.length > 0);
+        
+        // Execute each statement
+        for (const statement of statements) {
+          await db.run(statement);
+        }
+      }
+      
+      console.log('✅ Migrations completed successfully');
+      
+      // Generate test data
       console.log('\nGenerating test data...');
-      const { generateTestData } = await import('./generateTestData.js');
       await generateTestData();
-      console.log('✅ Test data generated successfully');
+      console.log('✅ Test data generated');
+      
+      console.log('\n✅ Database reset completed successfully!');
+      
+    } finally {
+      await db.close();
     }
-    
-    console.log('\n✅ Database reset complete!');
-    
-    if (generateData) {
-      console.log('The database has been reset with fresh test data.');
-    } else {
-      console.log('The database has been reset with empty tables.');
-      console.log('Run "node generateTestData.js" to populate with test data.');
-    }
-    
   } catch (error) {
     console.error('❌ Error resetting database:', error);
-  } finally {
-    // Force exit to ensure all connections are closed
-    process.exit(0);
+    process.exit(1);
   }
 }
 
-// Run the reset operation
-resetDatabase();
+// Run if called directly
+if (import.meta.url === `file://${process.argv[1]}`) {
+  resetDatabase();
+}
+
+export { resetDatabase };

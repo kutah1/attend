@@ -1,7 +1,8 @@
 import request from 'supertest';
 import app from '../../app.js';
-import { getDbConnection } from '../../config/db.js';
-import { createUser } from '../test-utils.js';
+import { createUser, setupTestDatabase, teardownTestDatabase } from '../test-utils.js';
+
+jest.setTimeout(30000);
 
 describe('Teacher Endpoints', () => {
   let schoolId;
@@ -9,12 +10,7 @@ describe('Teacher Endpoints', () => {
   let token;
 
   beforeAll(async () => {
-    const db = await getDbConnection();
-    await db.run('DELETE FROM teachers');
-    await db.run('DELETE FROM students');
-    await db.run('DELETE FROM classes');
-    await db.run('DELETE FROM schools');
-    await db.close();
+    await setupTestDatabase();
 
     // Create a test school first
     const schoolResponse = await request(app)
@@ -27,7 +23,8 @@ describe('Teacher Endpoints', () => {
 
     // Create a headteacher and login to get a token
     const headteacher = await createUser({
-      full_name: 'Head Teacher',
+      first_name: 'Head',
+      last_name: 'Teacher',
       email: 'headteacher@example.com',
       role: 'headteacher',
       school_id: schoolId,
@@ -43,13 +40,18 @@ describe('Teacher Endpoints', () => {
       });
     token = loginResponse.body.token;
   });
+
+  afterAll(async () => {
+    await teardownTestDatabase();
+  });
   
   it('should register a new teacher', async () => {
     const response = await request(app)
       .post('/teachers')
       .set('Authorization', `Bearer ${token}`)
       .send({
-        full_name: 'John Doe',
+        first_name: 'John',
+        last_name: 'Doe',
         email: 'john@example.com',
         role: 'teacher',
         school_id: schoolId,

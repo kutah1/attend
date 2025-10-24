@@ -2,133 +2,56 @@ import sqlite3 from 'sqlite3';
 import { open } from 'sqlite';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import fs from 'fs/promises';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Initialize database with DB file in the project directory
-const dbPath = path.resolve(__dirname, '../attendance.db');
-
-// Create a database connection
-async function getDbConnection() {
+// Create database directory if it doesn't exist
+async function ensureDbDirectory() {
+  const dbDir = path.resolve(__dirname, '../data');
   try {
-    return open({
-      filename: dbPath,
-      driver: sqlite3.Database
-    });
+    await fs.mkdir(dbDir, { recursive: true });
   } catch (error) {
-    console.error('Database connection error:', error);
-    throw error;
+    if (error.code !== 'EEXIST') {
+      throw error;
+    }
   }
 }
 
-// Initialize database with tables
-async function initDatabase() {
-  const db = await getDbConnection();
-  
-  // Create tables if they don't exist
-  await db.exec(`
-    -- Schools table
-    CREATE TABLE IF NOT EXISTS schools (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      plan_code TEXT CHECK(plan_code IN ('free', 'pro')) DEFAULT 'free',
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
+let dbPromise = null; // Use a promise to ensure only one opening process
 
-    -- Classes table
-    CREATE TABLE IF NOT EXISTS classes (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      school_id TEXT NOT NULL,
-      grade TEXT,
-      section TEXT,
-      room TEXT,
-      schedule TEXT,
-      FOREIGN KEY (school_id) REFERENCES schools(id)
-    );
+async function getDbConnection() {
+  if (dbPromise) {
+    return dbPromise;
+  }
 
-    -- Teachers table
-    CREATE TABLE IF NOT EXISTS teachers (
-      id TEXT PRIMARY KEY,
-      teacher_code TEXT UNIQUE NOT NULL,
-      role TEXT CHECK(role IN ('teacher', 'headteacher')) NOT NULL,
-      school_id TEXT NOT NULL,
-      user_id TEXT,
-      approved BOOLEAN DEFAULT FALSE,
-      full_name TEXT,
-      email TEXT,
-      phone TEXT,
-      department TEXT,
-      password_hash TEXT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (school_id) REFERENCES schools(id)
-    );
+  dbPromise = (async () => { // Assign the promise immediately
+    await ensureDbDirectory();
+    
+    const dbFileName = process.env.DATABASE_URL || 
+      path.resolve(__dirname, '../data/attendance.db');
+      
+    try {
+      const db = await open({
+        filename: dbFileName,
+        driver: sqlite3.Database
+      });
+      
+      await db.run('PRAGMA foreign_keys = ON;');
+      await db.run('PRAGMA journal_mode = WAL;');
+      await db.run('PRAGMA busy_timeout = 5000;');
+      await db.run('PRAGMA synchronous = NORMAL;');
+      
+      return db;
+    } catch (error) {
+      console.error('Database connection error:', error);
+      dbPromise = null; // Reset promise on error to allow retry
+      throw error;
+    }
+  })(); // Immediately invoke the async function to get the promise
 
-    -- Students table
-    CREATE TABLE IF NOT EXISTS students (
-      id TEXT PRIMARY KEY,
-      student_code TEXT UNIQUE NOT NULL,
-      class_id TEXT NOT NULL,
-      school_id TEXT NOT NULL,
-      first_name TEXT,
-      last_name TEXT,
-      is_active BOOLEAN DEFAULT TRUE,
-      enrolled_at DATE,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (class_id) REFERENCES classes(id),
-      FOREIGN KEY (school_id) REFERENCES schools(id)
-    );
-
-    -- Attendance table
-    CREATE TABLE IF NOT EXISTS attendance (
-      id TEXT PRIMARY KEY,
-      student_code TEXT NOT NULL,
-      teacher_code TEXT NOT NULL,
-      date TEXT NOT NULL,
-      status TEXT CHECK(status IN ('present', 'absent', 'late')) NOT NULL,
-      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (student_code) REFERENCES students(student_code),
-      FOREIGN KEY (teacher_code) REFERENCES teachers(teacher_code)
-    );
-
-    -- Audit logs table
-    CREATE TABLE IF NOT EXISTS audit_logs (
-      id TEXT PRIMARY KEY,
-      school_id TEXT NOT NULL,
-      actor TEXT NOT NULL,
-      action TEXT NOT NULL,
-      details TEXT,
-      timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (school_id) REFERENCES schools(id)
-    );
-
-    -- Plan Events table
-    CREATE TABLE IF NOT EXISTS plan_events (
-      id TEXT PRIMARY KEY,
-      school_id TEXT NOT NULL,
-      plan_code TEXT CHECK(plan_code IN ('free', 'pro')) NOT NULL DEFAULT 'free',
-      processed BOOLEAN DEFAULT FALSE,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (school_id) REFERENCES schools(id)
-    );
-
-    -- Usage Counters table
-    CREATE TABLE IF NOT EXISTS usage_counters (
-      id TEXT PRIMARY KEY,
-      school_id TEXT NOT NULL,
-      month_year TEXT NOT NULL, -- e.g. '2025-09'
-      csv_exports INTEGER NOT NULL DEFAULT 0,
-      classes_created INTEGER NOT NULL DEFAULT 0,
-      teachers_created INTEGER NOT NULL DEFAULT 0,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (school_id) REFERENCES schools(id),
-      UNIQUE(school_id, month_year)
-    );
-  `);
-  
-  await db.close();
-  console.log('Database initialized successfully');
+  return dbPromise;
 }
 
-export { getDbConnection, initDatabase };
+export { getDbConnection };

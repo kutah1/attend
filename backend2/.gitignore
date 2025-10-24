@@ -7,6 +7,8 @@ yarn-debug.log*
 yarn-error.log*
 *.log
 data/*.db
+data/*.db-shm
+data/*.db-wal
 data/salt.txt
 coverage/
 .nyc_output/

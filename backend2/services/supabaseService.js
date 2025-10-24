@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
 import TransactionService from './transactionService.js';
+import ImprovedSyncService from './improvedSyncService.js';
 
 dotenv.config();
 
@@ -139,10 +140,9 @@ class SupabaseService {
             'UPDATE schools SET plan_code = ?, updated_at = ? WHERE id = ?',
             [existingSchool.plan_code, new Date().toISOString(), school.id]
           );
-        } finally {
-          await db.close();
-        }
-      }
+            } finally {
+              // await db.close(); // Removed to prevent premature connection closure
+            }      }
         
       // Insert or update in Supabase
       const { data, error } = await supabase
@@ -215,6 +215,10 @@ class SupabaseService {
         created_at: teacher.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
+      // PII fields (first_name, last_name) are stored locally only and should not be sent to Supabase.
+      // The cloud schema for teachers_cloud does not include these fields.
+      delete teacherData.first_name;
+      delete teacherData.last_name;
       
       // Insert or update in Supabase
       const { data, error } = await supabase
@@ -250,6 +254,10 @@ class SupabaseService {
         created_at: student.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
+      // PII fields (first_name, last_name) are stored locally only and should not be sent to Supabase.
+      // The cloud schema for students_cloud does not include these fields.
+      delete studentData.first_name;
+      delete studentData.last_name;
       
       // Insert or update in Supabase
       const { data, error } = await supabase
@@ -362,34 +370,13 @@ class SupabaseService {
         teachers_created: usageCounter.teachers_created || 0,
         attendance_records_marked: usageCounter.attendance_records_marked || 0,
         created_at: usageCounter.created_at || new Date().toISOString(),
-        updated_at: new Date().toISOString() // Added updated_at
+        updated_at: new Date().toISOString()
       };
       
-      // Check if counter record already exists
-      const { data: existingCounter } = await supabase
-        .from('usage_counters')
-        .select('id')
-        .eq('school_id', counterData.school_id)
-        .eq('month_year', counterData.month_year)
-        .maybeSingle();
-        
-      // If record exists, update it
-      if (existingCounter) {
-        counterData.id = existingCounter.id; // Ensure we use existing ID
-        
-        const { data, error } = await supabase
-          .from('usage_counters')
-          .update(counterData)
-          .eq('id', counterData.id);
-        
-        if (error) throw error;
-        return data;
-      }
-      
-      // Otherwise insert the new counter record
+      // Use upsert with onConflict to handle both insert and update atomically
       const { data, error } = await supabase
         .from('usage_counters')
-        .insert(counterData);
+        .upsert(counterData, { onConflict: 'school_id, month_year' });
       
       if (error) throw error;
       
@@ -504,11 +491,7 @@ class SupabaseService {
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            // conflicts.push({
-            //   entity: 'school',
-            //   local: localSchool,
-            //   cloud: school
-            // });
+            await ImprovedSyncService.trackChange(db, 'schools', localSchool.id, 'update', localSchool);
           }
         }
       }
@@ -543,11 +526,7 @@ class SupabaseService {
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            // conflicts.push({
-            //   entity: 'class',
-            //   local: localClass,
-            //   cloud: cls
-            // });
+            await ImprovedSyncService.trackChange(db, 'classes', localClass.id, 'update', localClass);
           }
         }
       }
@@ -567,8 +546,8 @@ class SupabaseService {
         
         if (!localTeacher) {
           await db.run(
-            'INSERT INTO teachers_local (id, teacher_code, school_id, first_name, last_name, role, approved, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [teacher.id, teacher.teacher_code, teacher.school_id, teacher.first_name || '', teacher.last_name || '', teacher.role, teacher.approved, teacher.is_deleted, teacher.created_at, teacher.updated_at]
+            'INSERT INTO teachers_local (id, teacher_code, school_id, role, approved, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [teacher.id, teacher.teacher_code, teacher.school_id, teacher.role, teacher.approved, teacher.is_deleted, teacher.created_at, teacher.updated_at]
           );
         } else {
           const localDate = new Date(localTeacher.updated_at);
@@ -577,16 +556,12 @@ class SupabaseService {
           if (cloudDate > localDate) {
             // Cloud is newer, update local
             await db.run(
-              'UPDATE teachers_local SET teacher_code = ?, school_id = ?, first_name = ?, last_name = ?, role = ?, approved = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
-              [teacher.teacher_code, teacher.school_id, teacher.first_name || '', teacher.last_name || '', teacher.role, teacher.approved, teacher.is_deleted, teacher.updated_at, teacher.id]
+              'UPDATE teachers_local SET teacher_code = ?, school_id = ?, role = ?, approved = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+              [teacher.teacher_code, teacher.school_id, teacher.role, teacher.approved, teacher.is_deleted, teacher.updated_at, teacher.id]
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            // conflicts.push({
-            //   entity: 'teacher',
-            //   local: localTeacher,
-            //   cloud: teacher
-            // });
+            await ImprovedSyncService.trackChange(db, 'teachers_cloud', localTeacher.id, 'update', localTeacher);
           }
         }
       }
@@ -606,8 +581,8 @@ class SupabaseService {
         
         if (!localStudent) {
           await db.run(
-            'INSERT INTO students_local (id, student_code, class_id, school_id, first_name, last_name, status, is_deleted, enrolled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [student.id, student.student_code, student.class_id, student.school_id, student.first_name || '', student.last_name || '', student.status, student.is_deleted, student.enrolled_at, student.created_at, student.updated_at]
+            'INSERT INTO students_local (id, student_code, class_id, school_id, status, is_deleted, enrolled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [student.id, student.student_code, student.class_id, student.school_id, student.status, student.is_deleted, student.enrolled_at, student.created_at, student.updated_at]
           );
         } else {
           const localDate = new Date(localStudent.updated_at);
@@ -616,16 +591,12 @@ class SupabaseService {
           if (cloudDate > localDate) {
             // Cloud is newer, update local
             await db.run(
-              'UPDATE students_local SET student_code = ?, class_id = ?, school_id = ?, first_name = ?, last_name = ?, status = ?, is_deleted = ?, enrolled_at = ?, updated_at = ? WHERE id = ?',
-              [student.student_code, student.class_id, student.school_id, student.first_name || '', student.last_name || '', student.status, student.is_deleted, student.enrolled_at, student.updated_at, student.id]
+              'UPDATE students_local SET student_code = ?, class_id = ?, school_id = ?, status = ?, is_deleted = ?, enrolled_at = ?, updated_at = ? WHERE id = ?',
+              [student.student_code, student.class_id, student.school_id, student.status, student.is_deleted, student.enrolled_at, student.updated_at, student.id]
             );
           } else if (cloudDate < localDate) {
             // Local is newer, track for upload in next sync
-            // conflicts.push({
-            //   entity: 'student',
-            //   local: localStudent,
-            //   cloud: student
-            // });
+            await ImprovedSyncService.trackChange(db, 'students_cloud', localStudent.id, 'update', localStudent);
           }
         }
       }
@@ -650,8 +621,8 @@ class SupabaseService {
         
         if (!localRecord) {
           await db.run(
-            'INSERT INTO attendance (id, school_id, class_id, student_code, teacher_code, date, status, notes, local_updated_at, server_updated_at, approved_by, conflict_version, is_deleted, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [record.id, record.school_id, record.class_id, record.student_code, record.teacher_code, record.date, record.status, record.notes, record.local_updated_at, record.server_updated_at, record.approved_by, record.conflict_version, record.is_deleted, record.updated_at]
+            'INSERT INTO attendance (id, school_id, class_id, student_code, teacher_code, date, status, notes, local_updated_at, server_updated_at, approved_by, conflict_version, is_deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [record.id, record.school_id, record.class_id, record.student_code, record.teacher_code, record.date, record.status, record.notes, record.local_updated_at, record.server_updated_at, record.approved_by, record.conflict_version, record.is_deleted]
           );
         } else {
           const localConflictVersion = localRecord.conflict_version || 0;
@@ -673,9 +644,8 @@ class SupabaseService {
           if (cloudWins) {
             // Cloud is newer or has higher version, update local
             await db.run(
-              'UPDATE attendance SET school_id = ?, class_id = ?, student_code = ?, teacher_code = ?, date = ?, status = ?, notes = ?, local_updated_at = ?, server_updated_at = ?, approved_by = ?, conflict_version = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
-              [record.school_id, record.class_id, record.student_code, record.teacher_code, record.date, record.status, record.notes, record.local_updated_at, record.server_updated_at, record.approved_by, record.conflict_version, record.is_deleted, record.updated_at, localRecord.id]
-            );
+                          'UPDATE attendance SET school_id = ?, class_id = ?, student_code = ?, teacher_code = ?, date = ?, status = ?, notes = ?, local_updated_at = ?, server_updated_at = ?, approved_by = ?, conflict_version = ?, is_deleted = ? WHERE id = ?',
+                          [record.school_id, record.class_id, record.student_code, record.teacher_code, record.date, record.status, record.notes, record.local_updated_at, record.server_updated_at, record.approved_by, record.conflict_version, record.is_deleted, localRecord.id]            );
             
             // Log the change in audit log
             // Removed audit_logs insertion as it's not in the Cloud schema
@@ -707,14 +677,111 @@ class SupabaseService {
             'INSERT INTO attendance_queue_local (id, school_id, teacher_code, date, payload, is_synced, sync_attempt_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [queue.id, queue.school_id, queue.teacher_code, queue.date, JSON.stringify(queue.payload), queue.is_synced, queue.sync_attempt_count, queue.created_at, queue.updated_at]
           );
-        } else if (new Date(localQueue.updated_at) < new Date(queue.updated_at)) {
-          await db.run(
-            'UPDATE attendance_queue_local SET school_id = ?, teacher_code = ?, date = ?, payload = ?, is_synced = ?, sync_attempt_count = ?, updated_at = ? WHERE id = ?',
-            [queue.school_id, queue.teacher_code, queue.date, JSON.stringify(queue.payload), queue.is_synced, queue.sync_attempt_count, queue.updated_at, queue.id]
-          );
+        } else {
+          const localUpdatedAt = new Date(localQueue.updated_at);
+          const cloudUpdatedAt = new Date(queue.updated_at);
+          const localIsSynced = localQueue.is_synced;
+          const cloudStatus = queue.status;
+
+          let cloudWins = false;
+
+          // Cloud wins if its updated_at is newer
+          if (cloudUpdatedAt > localUpdatedAt) {
+            cloudWins = true;
+          }
+          // Cloud also wins if local is not synced and cloud status indicates processing is complete or in error
+          if (!localIsSynced && (cloudStatus === 'complete' || cloudStatus === 'error')) {
+            cloudWins = true;
+          }
+
+          if (cloudWins) {
+            await db.run(
+              'UPDATE attendance_queue_local SET school_id = ?, teacher_code = ?, date = ?, payload = ?, is_synced = ?, sync_attempt_count = ?, updated_at = ? WHERE id = ?',
+              [queue.school_id, queue.teacher_code, queue.date, JSON.stringify(queue.payload), queue.is_synced, queue.sync_attempt_count, queue.updated_at, queue.id]
+            );
+          }
         }
       }
       await this._setLastSyncedAt(db, 'attendance_queue', new Date().toISOString());
+
+      // Sync documents_local
+      const lastDocumentsSync = await this._getLastSyncedAt(db, 'documents_local');
+      const { data: documents, error: documentsError } = await supabase
+        .from('documents_local')
+        .select('*')
+        .gte('updated_at', lastDocumentsSync);
+
+      if (documentsError) throw documentsError;
+
+      for (const doc of documents) {
+        const localDoc = await db.get('SELECT * FROM documents_local WHERE id = ?', [doc.id]);
+
+        if (!localDoc) {
+          await db.run(
+            'INSERT INTO documents_local (id, school_id, file_path, file_name, file_type, is_downloaded, is_deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [doc.id, doc.school_id, doc.file_path, doc.file_name, doc.file_type, doc.is_downloaded, doc.is_deleted, doc.created_at, doc.updated_at]
+          );
+        } else if (new Date(localDoc.updated_at) < new Date(doc.updated_at)) {
+          await db.run(
+            'UPDATE documents_local SET school_id = ?, file_path = ?, file_name = ?, file_type = ?, is_downloaded = ?, is_deleted = ?, updated_at = ? WHERE id = ?',
+            [doc.school_id, doc.file_path, doc.file_name, doc.file_type, doc.is_downloaded, doc.is_deleted, doc.updated_at, doc.id]
+          );
+        }
+      }
+      await this._setLastSyncedAt(db, 'documents_local', new Date().toISOString());
+
+      // Sync document_links_local
+      const lastDocumentLinksSync = await this._getLastSyncedAt(db, 'document_links_local');
+      const { data: documentLinks, error: documentLinksError } = await supabase
+        .from('document_links_local')
+        .select('*')
+        .gte('created_at', lastDocumentLinksSync); // document_links_local only has created_at
+
+      if (documentLinksError) throw documentLinksError;
+
+      for (const link of documentLinks) {
+        const localLink = await db.get('SELECT * FROM document_links_local WHERE id = ?', [link.id]);
+
+        if (!localLink) {
+          await db.run(
+            'INSERT INTO document_links_local (id, document_id, entity_id, entity_type, created_at) VALUES (?, ?, ?, ?, ?)',
+            [link.id, link.document_id, link.entity_id, link.entity_type, link.created_at]
+          );
+        } else if (new Date(localLink.created_at) < new Date(link.created_at)) {
+          // Only update if cloud record is newer based on created_at (no updated_at for this table)
+          await db.run(
+            'UPDATE document_links_local SET document_id = ?, entity_id = ?, entity_type = ? WHERE id = ?',
+            [link.document_id, link.entity_id, link.entity_type, link.id]
+          );
+        }
+      }
+      await this._setLastSyncedAt(db, 'document_links_local', new Date().toISOString());
+
+      // Sync import_staging_local
+      const lastImportStagingSync = await this._getLastSyncedAt(db, 'import_staging_local');
+      const { data: importStagingRecords, error: importStagingError } = await supabase
+        .from('import_staging_local')
+        .select('*')
+        .gte('updated_at', lastImportStagingSync);
+
+      if (importStagingError) throw importStagingError;
+
+      for (const record of importStagingRecords) {
+        const localRecord = await db.get('SELECT * FROM import_staging_local WHERE id = ?', [record.id]);
+
+        if (!localRecord) {
+          await db.run(
+            'INSERT INTO import_staging_local (id, school_id, upload_timestamp, data_type, raw_data_json, status, error_details, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [record.id, record.school_id, record.upload_timestamp, record.data_type, record.raw_data_json, record.status, record.error_details, record.created_by, record.created_at, record.updated_at]
+          );
+        } else if (new Date(localRecord.updated_at) < new Date(record.updated_at)) {
+          await db.run(
+            'UPDATE import_staging_local SET school_id = ?, upload_timestamp = ?, data_type = ?, raw_data_json = ?, status = ?, error_details = ?, created_by = ?, updated_at = ? WHERE id = ?',
+            [record.school_id, record.upload_timestamp, record.data_type, record.raw_data_json, record.status, record.error_details, record.created_by, record.updated_at, record.id]
+          );
+        }
+      }
+      await this._setLastSyncedAt(db, 'import_staging_local', new Date().toISOString());
       
       return {
         success: true,

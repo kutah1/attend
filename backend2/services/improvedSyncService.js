@@ -145,16 +145,16 @@ class ImprovedSyncService {
       );
 
       // Push to Supabase asynchronously
-      SupabaseService.syncAuditLog?.({
-        id: uuidv4(),
-        school_id: logData.school_id,
-        entity_type: logData.entity_type,
-        entity_id: logData.entity_id,
-        action: logData.action,
-        actor: logData.actor,
-        details: logData.details,
-        created_at: new Date().toISOString()
-      }).catch(err => console.error('Error syncing audit log to Supabase:', err.message));
+      // SupabaseService.syncAuditLog?.({
+      //   id: uuidv4(),
+      //   school_id: logData.school_id,
+      //   entity_type: logData.entity_type,
+      //   entity_id: logData.entity_id,
+      //   action: logData.action,
+      //   actor: logData.actor,
+      //   details: logData.details,
+      //   created_at: new Date().toISOString()
+      // }).catch(err => console.error('Error syncing audit log to Supabase:', err.message));
     } catch (error) {
       console.error('Error creating audit log:', error);
     }

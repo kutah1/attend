@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class AttendanceQueue {
   static async create(queueData) {
@@ -26,7 +26,7 @@ class AttendanceQueue {
       
       const record = await db.get('SELECT * FROM attendance_queue_local WHERE id = ?', [id]);
       if (record) {
-        await TrackingService.trackChange('attendance_queue_local', id, 'insert', record);
+        await ImprovedSyncService.trackChange(db, 'attendance_queue_local', id, 'insert', record);
       }
       return record;
     } catch (error) {
@@ -117,7 +117,7 @@ class AttendanceQueue {
       const updatedRecord = await db.get('SELECT * FROM attendance_queue_local WHERE id = ?', [id]);
       if (updatedRecord) {
         updatedRecord.payload = JSON.parse(updatedRecord.payload);
-        await TrackingService.trackChange('attendance_queue_local', id, 'update', updatedRecord);
+        await ImprovedSyncService.trackChange(db, 'attendance_queue_local', id, 'update', updatedRecord);
       }
       return updatedRecord;
     } catch (error) {
@@ -132,7 +132,7 @@ class AttendanceQueue {
     const db = await getDbConnection();
     try {
       await db.run('DELETE FROM attendance_queue_local WHERE id = ?', [id]);
-      await TrackingService.trackChange('attendance_queue_local', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'attendance_queue_local', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting attendance queue record:', error);
       throw error;

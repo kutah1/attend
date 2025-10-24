@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class Class {
   static async create(classData) {
@@ -16,7 +16,7 @@ class Class {
       
       const createdClass = await db.get('SELECT * FROM classes WHERE id = ?', [id]);
       if (createdClass) {
-        await TrackingService.trackChange('classes', id, 'insert', createdClass);
+        await ImprovedSyncService.trackChange(db, 'classes', id, 'insert', createdClass);
       }
       return createdClass;
     } catch (error) {
@@ -84,7 +84,7 @@ class Class {
       
       const updatedClass = await db.get('SELECT * FROM classes WHERE id = ?', [id]);
       if (updatedClass) {
-        await TrackingService.trackChange('classes', id, 'update', updatedClass);
+        await ImprovedSyncService.trackChange(db, 'classes', id, 'update', updatedClass);
       }
       return updatedClass;
     } catch (error) {
@@ -101,7 +101,7 @@ class Class {
     
     try {
       await db.run('UPDATE classes SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
-      await TrackingService.trackChange('classes', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'classes', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting class:', error);
       throw error;

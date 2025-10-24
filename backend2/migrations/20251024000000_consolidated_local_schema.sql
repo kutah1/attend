@@ -168,6 +168,8 @@ CREATE TABLE import_staging_local (
     status TEXT NOT NULL DEFAULT 'draft',
     error_details TEXT,
     created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_staging_school ON import_staging_local(school_id);

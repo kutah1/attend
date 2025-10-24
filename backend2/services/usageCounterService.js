@@ -2,6 +2,7 @@ import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
 import PlanService from './PlanService.js';
 import supabaseService from './supabaseService.js';
+import ImprovedSyncService from './improvedSyncService.js';
 
 class UsageCounterService {
   /**
@@ -51,6 +52,7 @@ class UsageCounterService {
             counter.created_at
           ]
         );
+        await ImprovedSyncService.trackChange(db, 'usage_counters', counter.id, 'insert', counter);
       } else {
         // Increment existing counter
         const currentCount = counter[counterName] || 0;
@@ -58,6 +60,10 @@ class UsageCounterService {
           `UPDATE usage_counters SET ${counterName} = ? WHERE id = ?`,
           [currentCount + incrementBy, counter.id]
         );
+        const updatedCounter = await db.get('SELECT * FROM usage_counters WHERE id = ?', [counter.id]);
+        if (updatedCounter) {
+          await ImprovedSyncService.trackChange(db, 'usage_counters', counter.id, 'update', updatedCounter);
+        }
       }
 
       await db.run('COMMIT');

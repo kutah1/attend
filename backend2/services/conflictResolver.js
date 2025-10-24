@@ -78,64 +78,7 @@ class ConflictResolver {
     }
   }
   
-  /**
-   * Check for conflicts between local and cloud data, and sync to cloud
-   * @param {String} entityType - Type of entity (school, class, teacher, student, attendance)
-   * @param {Object} entityData - The entity data to check for conflicts
-   * @returns {Object} The sync result
-   */
-  static async syncToCloud(entityType, entityData) {
-    try {
-      let syncResult;
-      
-      switch (entityType) {
-        case 'school':
-          syncResult = await SupabaseService.syncSchool(entityData);
-          break;
-        case 'class':
-          syncResult = await SupabaseService.syncClass(entityData);
-          break;
-        case 'teacher':
-          syncResult = await SupabaseService.syncTeacher(entityData);
-          break;
-        case 'student':
-          syncResult = await SupabaseService.syncStudent(entityData);
-          break;
-        case 'attendance':
-          // For attendance, resolve conflicts first
-          const resolution = await this.resolveAttendanceConflict(entityData);
-          
-          if (resolution.conflict) {
-            return { success: false, conflict: true, current: resolution.current };
-          }
-          
-          syncResult = await SupabaseService.syncAttendance(resolution.record);
-          
-          // If there's a conflict from Supabase side, return it
-          if (syncResult.conflict) {
-            return { success: false, conflict: true, current: syncResult.current };
-          }
-          
-          break;
-        case 'audit_log':
-          syncResult = await SupabaseService.syncAuditLog(entityData);
-          break;
-        case 'gamification_leaderboard':
-          syncResult = await SupabaseService.syncGamificationLeaderboard(entityData);
-          break;
-        case 'gamification_chart':
-          syncResult = await SupabaseService.syncGamificationChart(entityData);
-          break;
-        default:
-          throw new Error(`Unknown entity type: ${entityType}`);
-      }
-      
-      return { success: true, data: syncResult };
-    } catch (error) {
-      console.error(`Error syncing ${entityType} to cloud:`, error);
-      return { success: false, error: error.message };
-    }
-  }
+
   
   /**
    * Sync data from cloud to local, handling conflicts

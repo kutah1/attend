@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class ExportJob {
   static async create(jobData) {
@@ -27,7 +27,7 @@ class ExportJob {
       
       const record = await db.get('SELECT * FROM export_jobs_local WHERE id = ?', [id]);
       if (record) {
-        await TrackingService.trackChange('export_jobs_local', id, 'insert', record);
+        await ImprovedSyncService.trackChange(db, 'export_jobs_local', id, 'insert', record);
       }
       return record;
     } catch (error) {
@@ -123,7 +123,7 @@ class ExportJob {
       const updatedRecord = await db.get('SELECT * FROM export_jobs_local WHERE id = ?', [id]);
       if (updatedRecord) {
         updatedRecord.filters = updatedRecord.filters ? JSON.parse(updatedRecord.filters) : null;
-        await TrackingService.trackChange('export_jobs_local', id, 'update', updatedRecord);
+        await ImprovedSyncService.trackChange('export_jobs_local', id, 'update', updatedRecord);
       }
       return updatedRecord;
     } catch (error) {
@@ -138,7 +138,7 @@ class ExportJob {
     const db = await getDbConnection();
     try {
       await db.run('DELETE FROM export_jobs_local WHERE id = ?', [id]);
-      await TrackingService.trackChange('export_jobs_local', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'export_jobs_local', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting export job record:', error);
       throw error;

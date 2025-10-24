@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class DocumentLinksLocal {
   static async create(linkData) {
@@ -22,7 +22,7 @@ class DocumentLinksLocal {
       
       const record = await db.get('SELECT * FROM document_links_local WHERE id = ?', [id]);
       if (record) {
-        await TrackingService.trackChange('document_links_local', id, 'insert', record);
+        await ImprovedSyncService.trackChange(db, 'document_links_local', id, 'insert', record);
       }
       return record;
     } catch (error) {
@@ -84,7 +84,7 @@ class DocumentLinksLocal {
     const db = await getDbConnection();
     try {
       await db.run('DELETE FROM document_links_local WHERE id = ?', [id]);
-      await TrackingService.trackChange('document_links_local', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'document_links_local', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting local document link record:', error);
       throw error;

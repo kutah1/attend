@@ -15,4 +15,4 @@ dist/
 build/
 .DS_Store
 Thumbs.db
-data/
+data/*

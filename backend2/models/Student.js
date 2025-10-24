@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class Student {
   static async create(studentData) {
@@ -28,7 +28,7 @@ class Student {
       
       const student = await db.get('SELECT * FROM students_local WHERE id = ?', [id]);
       if (student) {
-        await TrackingService.trackChange('students_local', id, 'insert', student);
+        await ImprovedSyncService.trackChange(db, 'students_local', id, 'insert', student);
       }
       return student;
     } catch (error) {
@@ -124,7 +124,7 @@ class Student {
       
       const updatedStudent = await db.get('SELECT * FROM students_local WHERE id = ?', [id]);
       if (updatedStudent) {
-        await TrackingService.trackChange('students_local', id, 'update', updatedStudent);
+        await ImprovedSyncService.trackChange(db, 'students_local', id, 'update', updatedStudent);
       }
       return updatedStudent;
     } catch (error) {
@@ -141,7 +141,7 @@ class Student {
     
     try {
       await db.run('UPDATE students_local SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
-      await TrackingService.trackChange('students_local', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'students_local', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting student:', error);
       throw error;

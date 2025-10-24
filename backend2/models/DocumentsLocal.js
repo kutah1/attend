@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class DocumentsLocal {
   static async create(documentData) {
@@ -26,7 +26,7 @@ class DocumentsLocal {
       
       const record = await db.get('SELECT * FROM documents_local WHERE id = ?', [id]);
       if (record) {
-        await TrackingService.trackChange('documents_local', id, 'insert', record);
+        await ImprovedSyncService.trackChange(db, 'documents_local', id, 'insert', record);
       }
       return record;
     } catch (error) {
@@ -123,7 +123,7 @@ class DocumentsLocal {
       
       const updatedRecord = await db.get('SELECT * FROM documents_local WHERE id = ?', [id]);
       if (updatedRecord) {
-        await TrackingService.trackChange('documents_local', id, 'update', updatedRecord);
+        await ImprovedSyncService.trackChange('documents_local', id, 'update', updatedRecord);
       }
       return updatedRecord;
     } catch (error) {
@@ -139,7 +139,7 @@ class DocumentsLocal {
     const now = new Date().toISOString();
     try {
       await db.run('UPDATE documents_local SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
-      await TrackingService.trackChange('documents_local', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'documents_local', id, 'delete', { id });
     } catch (error) {
       console.error('Error soft-deleting local document record:', error);
       throw error;

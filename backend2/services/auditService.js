@@ -25,13 +25,13 @@ class AuditService {
       const log = await db.get('SELECT * FROM audit_logs_local WHERE id = ?', [id]);
 
       // Try to sync to Supabase, but ignore failures
-      if (SupabaseService.syncAuditLog) {
-        try {
-          await SupabaseService.syncAuditLog(log);
-        } catch (err) {
-          console.error('Error syncing audit log to cloud:', err.message);
-        }
-      }
+      // if (SupabaseService.syncAuditLog) {
+      //   try {
+      //     await SupabaseService.syncAuditLog(log);
+      //   } catch (err) {
+      //     console.error('Error syncing audit log to cloud:', err.message);
+      //   }
+      // }
 
       return log;
     } catch (error) {

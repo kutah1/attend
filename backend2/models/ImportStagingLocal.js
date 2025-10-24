@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class ImportStagingLocal {
   static async create(stagingData) {
@@ -25,7 +25,7 @@ class ImportStagingLocal {
       
       const record = await db.get('SELECT * FROM import_staging_local WHERE id = ?', [id]);
       if (record) {
-        await TrackingService.trackChange('import_staging_local', id, 'insert', record);
+        await ImprovedSyncService.trackChange(db, 'import_staging_local', id, 'insert', record);
       }
       return record;
     } catch (error) {
@@ -118,7 +118,7 @@ class ImportStagingLocal {
       const updatedRecord = await db.get('SELECT * FROM import_staging_local WHERE id = ?', [id]);
       if (updatedRecord) {
         updatedRecord.raw_data_json = JSON.parse(updatedRecord.raw_data_json);
-        await TrackingService.trackChange('import_staging_local', id, 'update', updatedRecord);
+        await ImprovedSyncService.trackChange('import_staging_local', id, 'update', updatedRecord);
       }
       return updatedRecord;
     } catch (error) {
@@ -133,7 +133,7 @@ class ImportStagingLocal {
     const db = await getDbConnection();
     try {
       await db.run('DELETE FROM import_staging_local WHERE id = ?', [id]);
-      await TrackingService.trackChange('import_staging_local', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'import_staging_local', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting import staging record:', error);
       throw error;

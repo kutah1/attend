@@ -1,6 +1,6 @@
 import { getDbConnection } from '../config/db.js';
 import { v4 as uuidv4 } from 'uuid';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class Teacher {
   static async create(teacherData) {
@@ -29,7 +29,7 @@ class Teacher {
       
       const teacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
       if (teacher) {
-        await TrackingService.trackChange('teachers_local', id, 'insert', teacher);
+        await ImprovedSyncService.trackChange(db, 'teachers_local', id, 'insert', teacher);
       }
       return teacher;
     } catch (error) {
@@ -93,6 +93,9 @@ class Teacher {
     try {
       await db.run('UPDATE teachers_local SET approved = 1, updated_at = ? WHERE id = ?', [now, id]);
       const teacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
+      if (teacher) {
+        await ImprovedSyncService.trackChange(db, 'teachers_local', id, 'update', teacher);
+      }
       return teacher;
     } catch (error) {
       console.error('Error approving teacher:', error);
@@ -113,7 +116,7 @@ class Teacher {
       
       const updatedTeacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
       if (updatedTeacher) {
-        await TrackingService.trackChange('teachers_local', id, 'update', updatedTeacher);
+        await ImprovedSyncService.trackChange(db, 'teachers_local', id, 'update', updatedTeacher);
       }
       return updatedTeacher;
     } catch (error) {
@@ -130,7 +133,7 @@ class Teacher {
     
     try {
       await db.run('UPDATE teachers_local SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
-      await TrackingService.trackChange('teachers_local', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'teachers_local', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting teacher:', error);
       throw error;
@@ -172,6 +175,10 @@ class Teacher {
         'UPDATE teachers_local SET reset_token = ?, reset_token_expires = ? WHERE id = ?',
         [resetToken, resetTokenExpires, id]
       );
+      const updatedTeacher = await db.get('SELECT * FROM teachers_local WHERE id = ?', [id]);
+      if (updatedTeacher) {
+        await ImprovedSyncService.trackChange(db, 'teachers_local', id, 'update', updatedTeacher);
+      }
     } catch (error) {
       console.error('Error updating reset token:', error);
       throw error;

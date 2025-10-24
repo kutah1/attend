@@ -5,6 +5,7 @@ import { Readable } from 'stream';
 import { v4 as uuidv4 } from 'uuid';
 import { createObjectCsvStringifier } from 'csv-writer';
 import { parse as csvParser } from 'csv-parse';
+import ImprovedSyncService from './improvedSyncService.js';
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
@@ -407,6 +408,10 @@ class ReportService {
               );
               classId = result.lastID;
               created.classes++;
+              const newClass = await db.get('SELECT * FROM classes WHERE id = ?', [classId]);
+              if (newClass) {
+                await ImprovedSyncService.trackChange(db, 'classes', classId, 'insert', newClass);
+              }
             }
           }
 
@@ -437,6 +442,10 @@ class ReportService {
               ]
             );
             created.students++;
+            const newStudent = await db.get('SELECT * FROM students_local WHERE id = ?', [studentId]);
+            if (newStudent) {
+              await ImprovedSyncService.trackChange(db, 'students_local', studentId, 'insert', newStudent);
+            }
           } else {
             // Update existing student details if they've changed
             await db.run(
@@ -455,6 +464,10 @@ class ReportService {
               ]
             );
             updated.students++;
+            const updatedStudent = await db.get('SELECT * FROM students_local WHERE id = ?', [student.id]);
+            if (updatedStudent) {
+              await ImprovedSyncService.trackChange(db, 'students_local', student.id, 'update', updatedStudent);
+            }
           }
 
           // Get or create teacher
@@ -487,6 +500,10 @@ class ReportService {
                   ]
                 );
                 created.teachers++;
+                const newTeacher = await db.get('SELECT * FROM teachers_local WHERE teacher_code = ?', [teacherCode]);
+                if (newTeacher) {
+                  await ImprovedSyncService.trackChange(db, 'teachers_local', newTeacher.id, 'insert', newTeacher);
+                }
               }
             }
           }
@@ -538,6 +555,10 @@ class ReportService {
               [status, teacherCode, record['Notes'] || null, existingRecord.id]
             );
             updated.attendance++;
+            const updatedAttendance = await db.get('SELECT * FROM attendance WHERE id = ?', [existingRecord.id]);
+            if (updatedAttendance) {
+              await ImprovedSyncService.trackChange(db, 'attendance', existingRecord.id, 'update', updatedAttendance);
+            }
           } else {
             // Create new attendance record
             await db.run(
@@ -555,6 +576,10 @@ class ReportService {
               ]
             );
             created.attendance++;
+            const newAttendance = await db.get('SELECT * FROM attendance WHERE student_code = ? AND date = ?', [record['Student ID'], attendanceDate]);
+            if (newAttendance) {
+              await ImprovedSyncService.trackChange(db, 'attendance', newAttendance.id, 'insert', newAttendance);
+            }
           }
 
           imported++;

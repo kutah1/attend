@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import ConflictResolver from '../services/conflictResolver.js';
 import AuditService from '../services/auditService.js';
 import GamificationService from '../services/GamificationService.js';
-import TrackingService from '../services/trackingService.js';
+import ImprovedSyncService from '../services/improvedSyncService.js';
 
 class Attendance {
   static async markAttendance(attendanceData) {
@@ -106,16 +106,14 @@ class Attendance {
             existingRecord.id
           ]
         );        
-        resultRecord = await db.get('SELECT * FROM attendance WHERE id = ?', [existingRecord.id]);
-        
         // Sync to cloud
-        await ConflictResolver.syncToCloud('attendance', {
-          ...resultRecord,
-          school_id: attendanceData.school_id,
-          class_id: attendanceData.class_id
-        });
+        // await ConflictResolver.syncToCloud('attendance', {
+        //   ...resultRecord,
+        //   school_id: attendanceData.school_id,
+        //   class_id: attendanceData.class_id
+        // });
         if (resultRecord) {
-          await TrackingService.trackChange('attendance', resultRecord.id, 'update', resultRecord);
+          await ImprovedSyncService.trackChange(db, 'attendance', resultRecord.id, 'update', resultRecord);
         }
         
       } else {
@@ -142,13 +140,13 @@ class Attendance {
         resultRecord = await db.get('SELECT * FROM attendance WHERE id = ?', [id]);
         
         // Sync to cloud
-        await ConflictResolver.syncToCloud('attendance', {
-          ...resultRecord,
-          school_id: attendanceData.school_id,
-          class_id: attendanceData.class_id
-        });
+        // await ConflictResolver.syncToCloud('attendance', {
+        //   ...resultRecord,
+        //   school_id: attendanceData.school_id,
+        //   class_id: attendanceData.class_id
+        // });
         if (resultRecord) {
-          await TrackingService.trackChange('attendance', resultRecord.id, 'insert', resultRecord);
+          await ImprovedSyncService.trackChange(db, 'attendance', resultRecord.id, 'insert', resultRecord);
         }
       }
 
@@ -244,7 +242,7 @@ class Attendance {
         
       if (updatedAttendance) {
         
-        await TrackingService.trackChange('attendance', id, 'update', updatedAttendance);
+        await ImprovedSyncService.trackChange(db, 'attendance', id, 'update', updatedAttendance);
         
       }
         
@@ -262,7 +260,7 @@ class Attendance {
     
     try {
       await db.run('UPDATE attendance SET is_deleted = 1, updated_at = ? WHERE id = ?', [now, id]);
-      await TrackingService.trackChange('attendance', id, 'delete');
+      await ImprovedSyncService.trackChange(db, 'attendance', id, 'delete', { id });
     } catch (error) {
       console.error('Error deleting attendance:', error);
       throw error;

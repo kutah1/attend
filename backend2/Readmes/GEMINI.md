@@ -1,4 +1,4 @@
-I want a prompt for this file to guide claude to restructure my backend to match this -- SQLite Local Schema (Final Version with Document/CSV/PDF Support)
+-- SQLite Local Schema (Final Version with Secret Key)
 
 -- =======================================================
 -- 1. REFERENCE DATA & PII (Read-Only/Core User Data)
@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS schools (
     id TEXT PRIMARY KEY NOT NULL, -- Matches Cloud schools.id (UUID)
     slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
     plan_code TEXT NOT NULL DEFAULT 'FREE', is_deleted BOOLEAN NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    secret_key TEXT NOT NULL -- NEW: Stores the plain-text, decoded key
 );
 
 -- CLASSES
@@ -70,11 +71,10 @@ CREATE TABLE IF NOT EXISTS attendance_queue_local (
 -- =======================================================
 
 -- DOCUMENTS_LOCAL (Metadata for CSV/PDF files)
--- This mirrors the structure of the Cloud 'documents' table.
 CREATE TABLE IF NOT EXISTS documents_local (
     id TEXT PRIMARY KEY NOT NULL, -- Matches Cloud documents.id (UUID)
     school_id TEXT NOT NULL,
-    file_path TEXT UNIQUE NOT NULL, -- The unique path in Supabase Storage (e.g., 'reports/school_a/Q3_export.csv')
+    file_path TEXT UNIQUE NOT NULL, -- The unique path in Supabase Storage
     file_name TEXT NOT NULL,
     file_type TEXT NOT NULL, -- e.g., 'text/csv', 'application/pdf'
     is_downloaded BOOLEAN NOT NULL DEFAULT 0, -- Flag if the file content is locally stored
@@ -83,8 +83,7 @@ CREATE TABLE IF NOT EXISTS documents_local (
     FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
 );
 
--- DOCUMENT_LINKS_LOCAL (For linking a document to a specific entity, easy to expand)
--- This mirrors the structure of the Cloud 'document_links' table.
+-- DOCUMENT_LINKS_LOCAL (For linking a document to a specific entity)
 CREATE TABLE IF NOT EXISTS document_links_local (
     id TEXT PRIMARY KEY NOT NULL,
     document_id TEXT NOT NULL,
@@ -96,7 +95,7 @@ CREATE TABLE IF NOT EXISTS document_links_local (
 );
 
 
--- NEW: IMPORT_STAGING_LOCAL (For unvalidated data from teacher CSV files)
+-- IMPORT_STAGING_LOCAL (For unvalidated data from teacher CSV files)
 CREATE TABLE IF NOT EXISTS import_staging_local (
     id TEXT PRIMARY KEY NOT NULL,
     school_id TEXT NOT NULL,
@@ -111,268 +110,116 @@ CREATE TABLE IF NOT EXISTS import_staging_local (
 
 
 
+-- Final Cloud Schema: PostgreSQL Supabase Table Definitions
 
-You've asked for the complete, final schemas—both Cloud (PostgreSQL/Supabase) and Local (SQLite)—with full backtesting for all previous logical and syntax errors, including the new Bulk Attendance Queue.
-I have structured the Cloud schema into deployable command groups for PostgreSQL (e.g., in Supabase SQL Editor or migration files) to ensure correct dependency ordering and execution.
+-- =======================================================
+-- 1. REFERENCE DATA & PII (Cloud Roster)
+-- =======================================================
 
-1. Cloud Schema (PostgreSQL/Supabase)
-This is organized into groups of commands. Do not run these one-by-one; run each numbered group as a single block.
-Group 1: Setup & Utility Functions ⚙️
-This group creates the necessary extensions and helper functions for RLS and timestamp management.
-SQL
--- 1. SETUP & UTILITY FUNCTIONS
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-
--- Utility: Function to update `updated_at` timestamps
-CREATE OR REPLACE FUNCTION public.touch_updated_at()
-RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  NEW.updated_at = now();
-  RETURN NEW;
-END;
-$$;
-
--- Utility: Function to update `server_updated_at` (for attendance sync)
-CREATE OR REPLACE FUNCTION public.set_server_updated_at()
-RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  NEW.server_updated_at = now();
-  RETURN NEW;
-END;
-$$;
-
--- RLS Helper: Get authenticated user's school ID
-CREATE OR REPLACE FUNCTION public.get_auth_school_id()
-RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
-SELECT nullif(current_setting('request.jwt.claims.school_id', true), '')::uuid;
-$$;
-
--- RLS Helper: Get authenticated user's role
-CREATE OR REPLACE FUNCTION public.get_auth_user_role()
-RETURNS text LANGUAGE sql IMMUTABLE AS $$
-SELECT nullif(current_setting('request.jwt.claims.user_role', true), '')::text;
-$$;
-
-
-
-Group 2: Table Definitions (Dependencies Met) 📊
-This group creates all tables first, guaranteeing that any references made by functions or RLS policies in later groups will resolve successfully.
-SQL
--- 2. TABLE DEFINITIONS
-
--- SCHOOLS
-CREATE TABLE IF NOT EXISTS public.schools (
+-- SCHOOLS (MODIFIED: Includes new secret_key column)
+CREATE TABLE public.schools (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    slug text UNIQUE NOT NULL, name text NOT NULL,
-    plan_code text NOT NULL DEFAULT 'FREE'::text, is_deleted boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+    slug text UNIQUE NOT NULL, 
+    name text NOT NULL,
+    plan_code text NOT NULL DEFAULT 'FREE'::text, 
+    is_deleted boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(), 
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    secret_key text NOT NULL DEFAULT 'TEMP_KEY' -- Stores the Base64-encoded key
 );
-CREATE INDEX IF NOT EXISTS idx_schools_slug ON public.schools(slug);
 
 -- CLASSES
-CREATE TABLE IF NOT EXISTS public.classes (
+CREATE TABLE public.classes (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
-    name text NOT NULL, grade text, section text, room text, schedule text,
+    name text NOT NULL, 
+    grade text, 
+    section text, 
+    room text, 
+    schedule text,
     is_deleted boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(), 
+    updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (school_id, name)
 );
-CREATE INDEX IF NOT EXISTS idx_classes_school ON public.classes(school_id);
 
 -- TEACHERS (cloud record)
-CREATE TABLE IF NOT EXISTS public.teachers_cloud (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), teacher_code text UNIQUE NOT NULL,
+CREATE TABLE public.teachers_cloud (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), 
+    teacher_code text UNIQUE NOT NULL,
     school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
     user_id uuid REFERENCES auth.users(id) UNIQUE,
-    role text NOT NULL DEFAULT 'teacher'::text, approved boolean NOT NULL DEFAULT false,
-    department text, is_deleted boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+    role text NOT NULL DEFAULT 'teacher'::text, 
+    approved boolean NOT NULL DEFAULT false,
+    department text, 
+    is_deleted boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(), 
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS idx_teachers_school ON public.teachers_cloud(school_id);
 
 -- STUDENTS (cloud mapping)
-CREATE TABLE IF NOT EXISTS public.students_cloud (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), student_code text UNIQUE NOT NULL,
+CREATE TABLE public.students_cloud (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), 
+    student_code text UNIQUE NOT NULL,
     school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
     class_id uuid REFERENCES public.classes(id) ON DELETE SET NULL,
     status text NOT NULL DEFAULT 'enrolled'::text, -- enrolled | pending_approval | rejected
-    is_deleted boolean NOT NULL DEFAULT false, enrolled_at date,
-    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+    is_deleted boolean NOT NULL DEFAULT false, 
+    enrolled_at date,
+    created_at timestamptz NOT NULL DEFAULT now(), 
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS idx_students_class ON public.students_cloud(class_id);
-CREATE INDEX IF NOT EXISTS idx_students_school ON public.students_cloud(school_id);
+
+-- =======================================================
+-- 2. TRANSACTIONAL & SYNC BUFFERS
+-- =======================================================
 
 -- ATTENDANCE (final records)
-CREATE TABLE IF NOT EXISTS public.attendance (
+CREATE TABLE public.attendance (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
     class_id uuid REFERENCES public.classes(id) ON DELETE SET NULL,
-    student_code text NOT NULL, teacher_code text NOT NULL, date date NOT NULL,
-    status text NOT NULL, notes text, local_updated_at timestamptz NOT NULL,
+    student_code text NOT NULL, 
+    teacher_code text NOT NULL, 
+    date date NOT NULL,
+    status text NOT NULL, 
+    notes text, 
+    local_updated_at timestamptz NOT NULL,
     server_updated_at timestamptz NOT NULL DEFAULT now(),
     approved_by uuid REFERENCES public.teachers_cloud(id) ON DELETE SET NULL,
-    conflict_version int NOT NULL DEFAULT 0, is_deleted boolean NOT NULL DEFAULT false,
+    conflict_version int NOT NULL DEFAULT 0, 
+    is_deleted boolean NOT NULL DEFAULT false,
     UNIQUE(student_code, date, school_id)
 );
-CREATE INDEX IF NOT EXISTS idx_attendance_student_date ON public.attendance(student_code, date);
 
--- NEW: ATTENDANCE QUEUE (Bulk Staging/Write Buffer)
-CREATE TABLE IF NOT EXISTS public.attendance_queue (
+-- ATTENDANCE QUEUE (Bulk Staging/Write Buffer)
+CREATE TABLE public.attendance_queue (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
-    teacher_code text NOT NULL, date date NOT NULL,
+    teacher_code text NOT NULL, 
+    date date NOT NULL,
     payload jsonb NOT NULL, -- Array of objects: [{student_code: "...", status: "...", notes: "..."}, ...]
     status text NOT NULL DEFAULT 'pending', -- pending | processing | complete | error
-    local_updated_at timestamptz NOT NULL, server_processed_at timestamptz, error_details text,
-    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+    local_updated_at timestamptz NOT NULL, 
+    server_processed_at timestamptz, 
+    error_details text,
+    created_at timestamptz NOT NULL DEFAULT now(), 
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS idx_attendance_queue_school_status ON public.attendance_queue(school_id, status);
 
 -- USAGE COUNTERS (Billing/Metering)
-CREATE TABLE IF NOT EXISTS public.usage_counters (
+CREATE TABLE public.usage_counters (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
-    month_year text NOT NULL, csv_exports int NOT NULL DEFAULT 0,
-    classes_created int NOT NULL DEFAULT 0, teachers_created int NOT NULL DEFAULT 0,
+    month_year text NOT NULL, 
+    csv_exports int NOT NULL DEFAULT 0,
+    classes_created int NOT NULL DEFAULT 0, 
+    teachers_created int NOT NULL DEFAULT 0,
     attendance_records_marked int NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(), 
+    updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE(school_id, month_year)
 );
-
-
-
-Group 3: Triggers and Complex Functions ⚙️
-This group applies the utility functions to the tables and creates the atomic usage counter function.
-SQL
--- 3. TRIGGERS AND COMPLEX FUNCTIONS
-
--- Apply updated_at triggers
-DROP TRIGGER IF EXISTS trg_schools_updated_at ON public.schools;
-CREATE TRIGGER trg_schools_updated_at BEFORE UPDATE ON public.schools FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
--- Apply to other tables...
-CREATE TRIGGER trg_classes_updated_at BEFORE UPDATE ON public.classes FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
-CREATE TRIGGER trg_teachers_updated_at BEFORE UPDATE ON public.teachers_cloud FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
-CREATE TRIGGER trg_students_updated_at BEFORE UPDATE ON public.students_cloud FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
-CREATE TRIGGER trg_usage_updated_at BEFORE UPDATE ON public.usage_counters FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
-CREATE TRIGGER trg_attendance_queue_updated_at BEFORE UPDATE ON public.attendance_queue FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
-
--- Apply server_updated_at trigger for sync
-DROP TRIGGER IF EXISTS trg_attendance_updated_at ON public.attendance;
-CREATE TRIGGER trg_attendance_updated_at BEFORE UPDATE ON public.attendance FOR EACH ROW EXECUTE FUNCTION public.set_server_updated_at();
-
--- Atomic upsert function for usage counters
-CREATE OR REPLACE FUNCTION public.increment_usage_counter(
-    p_school_id uuid, p_month_year text, p_attendance_inc int DEFAULT 0,
-    p_csv_exports_inc int DEFAULT 0, p_classes_inc int DEFAULT 0, p_teachers_inc int DEFAULT 0
-) RETURNS void LANGUAGE plpgsql AS $$
-BEGIN
-    INSERT INTO public.usage_counters (
-        school_id, month_year, attendance_records_marked, csv_exports, classes_created, teachers_created, created_at, updated_at
-    ) VALUES (
-        p_school_id, p_month_year, p_attendance_inc, p_csv_exports_inc, p_classes_inc, p_teachers_inc, now(), now()
-    )
-    ON CONFLICT (school_id, month_year) DO UPDATE
-    SET
-        attendance_records_marked = public.usage_counters.attendance_records_marked + EXCLUDED.attendance_records_marked,
-        csv_exports = public.usage_counters.csv_exports + EXCLUDED.csv_exports,
-        classes_created = public.usage_counters.classes_created + EXCLUDED.classes_created,
-        teachers_created = public.usage_counters.teachers_created + EXCLUDED.teachers_created,
-        updated_at = now();
-END;
-$$;
-
-
-
-Group 4: Row-Level Security Policies 🔒
-This is the most critical group, ensuring all RLS policies use the correct USING vs. WITH CHECK syntax and enforce the role logic.
-SQL
--- 4. ROW-LEVEL SECURITY POLICIES
-
--- Enable RLS on all relevant tables
-ALTER TABLE public.schools ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.teachers_cloud ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.students_cloud ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.attendance ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.attendance_queue ENABLE ROW LEVEL SECURITY; -- NEW
-ALTER TABLE public.classes ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.usage_counters ENABLE ROW LEVEL SECURITY;
-
--- 1. SCHOOLS & USAGE_COUNTERS (Admin Read All / School Read Self)
-DROP POLICY IF EXISTS schools_read_policy ON public.schools;
-CREATE POLICY schools_read_policy ON public.schools FOR SELECT
-USING ((id = public.get_auth_school_id()) OR (public.get_auth_user_role() = 'admin'));
-
-DROP POLICY IF EXISTS usage_counters_read_policy ON public.usage_counters;
-CREATE POLICY usage_counters_read_policy ON public.usage_counters FOR SELECT
-USING ((school_id = public.get_auth_school_id()) OR (public.get_auth_user_role() = 'admin'));
-
--- 2. CLASSES & TEACHERS (School CRUD isolation)
-DROP POLICY IF EXISTS classes_isolation ON public.classes;
-CREATE POLICY classes_isolation ON public.classes FOR ALL
-USING (school_id = public.get_auth_school_id()) WITH CHECK (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS teachers_isolation ON public.teachers_cloud;
-CREATE POLICY teachers_isolation ON public.teachers_cloud FOR ALL
-USING (school_id = public.get_auth_school_id()) WITH CHECK (school_id = public.get_auth_school_id());
-
--- 3. STUDENTS_CLOUD (Teacher READ, Headteacher CRUD & Approval)
-DROP POLICY IF EXISTS students_select ON public.students_cloud;
-CREATE POLICY students_select ON public.students_cloud FOR SELECT
-USING (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS students_insert_headteacher ON public.students_cloud;
-CREATE POLICY students_insert_headteacher ON public.students_cloud FOR INSERT
-WITH CHECK ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')));
-
-DROP POLICY IF EXISTS students_update_headteacher ON public.students_cloud;
-CREATE POLICY students_update_headteacher ON public.students_cloud FOR UPDATE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')))
-WITH CHECK (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS students_delete_headteacher ON public.students_cloud;
-CREATE POLICY students_delete_headteacher ON public.students_cloud FOR DELETE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')));
-
--- 4. ATTENDANCE (Final Records)
-DROP POLICY IF EXISTS attendance_select_isolation ON public.attendance;
-CREATE POLICY attendance_select_isolation ON public.attendance FOR SELECT
-USING (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS attendance_insert_teacher ON public.attendance;
-CREATE POLICY attendance_insert_teacher ON public.attendance FOR INSERT
-WITH CHECK ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() = 'teacher'));
-
-DROP POLICY IF EXISTS attendance_update_headteacher ON public.attendance;
-CREATE POLICY attendance_update_headteacher ON public.attendance FOR UPDATE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')))
-WITH CHECK (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS attendance_delete_headteacher ON public.attendance;
-CREATE POLICY attendance_delete_headteacher ON public.attendance FOR DELETE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')));
-
--- 5. NEW: ATTENDANCE QUEUE (Bulk Staging)
-DROP POLICY IF EXISTS attendance_queue_insert_teacher ON public.attendance_queue;
-CREATE POLICY attendance_queue_insert_teacher
-ON public.attendance_queue
-FOR INSERT
-WITH CHECK (
-    (school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() = 'teacher')
-);
-
--- Note: The system must use the 'service_role' or a dedicated webhook key to UPDATE/DELETE queue status.
--- This policy allows the backend processor to manage the queue.
-DROP POLICY IF EXISTS attendance_queue_manage_system ON public.attendance_queue;
-CREATE POLICY attendance_queue_manage_system
-ON public.attendance_queue
-FOR ALL
-USING (public.get_auth_user_role() = 'service_role')
-WITH CHECK (public.get_auth_user_role() = 'service_role');
-
-
-
-
 
 
 

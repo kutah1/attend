@@ -1,1 +1,6 @@
-Uncaught SyntaxError: The requested module '/src/components/shared/CSVImporter.jsx?t=1761487480317' does not provide an export named 'default' (at Headteacher.jsx:49:8)Understand this error
+Headteacher.jsx:253 Error staging CSV data: TypeError: Cannot read properties of null (reading 'id')
+    at handleImportData (Headteacher.jsx:249:26)
+    at onImport (Headteacher.jsx:783:29)
+    at handleImport (CSVImporter.jsx:39:5)
+
+﻿

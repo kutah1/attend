@@ -184,6 +184,7 @@ const useAuthStore = create(
       name: 'auth-storage',
       // Only persist non-sensitive data
       partialize: (state) => ({
+        user: state.user,
         isAuthenticated: state.isAuthenticated,
         role: state.role,
         schoolId: state.schoolId

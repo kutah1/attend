@@ -45,8 +45,9 @@ import { exportToCsv } from '../../../utils/exportUtils';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import ProfileModal from '../../shared/ProfileModal';
 import useAuthStore from '../../../stores/authStore';
-import { useStudents, useTeachers, useClasses, useAttendance, useStagedImports } from '../../../hooks/useDexie';
+import { useStudents, useTeachers, useClasses, useAttendance } from '../../../hooks/useDexie';
 import CSVImporter from '../../shared/CSVImporter';
+import PendingApprovalsTab from './PendingApprovalsTab';
 
 // TabPanel component for handling tab content
 function TabPanel({ children, value, index }) {
@@ -78,7 +79,6 @@ const Headteacher = () => {
   const students = useStudents(schoolId) || [];
   const teachers = useTeachers(schoolId) || [];
   const classes = useClasses(schoolId) || [];
-  const stagedImports = useStagedImports(schoolId) || [];
   const currentDate = new Date().toISOString().split('T')[0];
 
   // Handle profile menu
@@ -209,26 +209,72 @@ const Headteacher = () => {
     }
   };
 
-  const handleImport = () => {
+  const [currentImportType, setCurrentImportType] = useState(null);
+
+  const handleImport = (dataType) => {
+    setCurrentImportType(dataType);
     setImportDialog(true);
   };
 
-  const handleImportData = async (data) => {
+  const handleImportData = async (parsedData, dataType) => {
     try {
+      // Define expected headers based on db.js local schema
+      const expectedStudentHeaders = ['student_code', 'first_name', 'last_name', 'class_id'];
+      const expectedTeacherHeaders = ['teacher_code', 'first_name', 'last_name', 'email', 'role'];
+
+      const csvHeaders = Object.keys(parsedData[0] || {});
+      let expectedHeaders = [];
+      let mappedData = [];
+
+      if (dataType === 'student') {
+        expectedHeaders = expectedStudentHeaders;
+        mappedData = parsedData.map(row => ({
+          student_code: row.student_code,
+          first_name: row.first_name,
+          last_name: row.last_name,
+          class_id: row.class_id || null, // class_id can be optional
+        }));
+      } else if (dataType === 'teacher') {
+        expectedHeaders = expectedTeacherHeaders;
+        mappedData = parsedData.map(row => ({
+          teacher_code: row.teacher_code,
+          first_name: row.first_name,
+          last_name: row.last_name,
+          email: row.email,
+          role: row.role || 'teacher', // Default to 'teacher' if not provided
+        }));
+      } else {
+        toast.error('Invalid import type.');
+        return;
+      }
+
+      // 1. Local Header Validation
+      const missingHeaders = expectedHeaders.filter(header => !csvHeaders.includes(header));
+      if (missingHeaders.length > 0) {
+        toast.error(`Missing required headers for ${dataType} import: ${missingHeaders.join(', ')}. Please ensure your CSV matches the expected format.`);
+        return;
+      }
+
+      if (!mappedData || mappedData.length === 0) {
+        toast.error('No valid data found in the CSV file after parsing.');
+        return;
+      }
+
+      // 2. Stage Data
       const importId = `import_${Date.now()}`;
       await db.import_staging_local.add({
         id: importId,
         school_id: schoolId,
         upload_timestamp: new Date().toISOString(),
-        data_type: 'student', // Assuming student import for now
-        raw_data_json: JSON.stringify(data),
+        data_type: dataType, // Now dynamic
+        raw_data_json: JSON.stringify(mappedData), // Store mapped data
         status: 'draft',
         created_by: user.id,
       });
-      toast.success('CSV data staged for import. Please review and sync.');
+      toast.success(`CSV data for ${dataType} staged for import. Please review and sync.`);
     } catch (error) {
-      console.error('Error staging CSV data:', error);
-      toast.error('Failed to stage CSV data.');
+      console.error('Error staging CSV data to Dexie:', error);
+      toast.error(`Failed to stage CSV data: ${error.message}`);
     }
   };
 
@@ -382,7 +428,7 @@ const Headteacher = () => {
               <div className="flex gap-2">
                 <Button
                   variant="outlined"
-                  onClick={handleImport}
+                  onClick={() => handleImport('student')}
                   className="border-[#0cff41] text-[#0cff41] hover:bg-green-50"
                   startIcon={<UploadIcon />}
                 >
@@ -469,7 +515,7 @@ const Headteacher = () => {
               <div className="flex gap-2">
                 <Button
                   variant="outlined"
-                  onClick={handleImport}
+                  onClick={() => handleImport('teacher')}
                   className="border-[#0cff41] text-[#0cff41] hover:bg-green-50"
                   startIcon={<UploadIcon />}
                 >
@@ -589,52 +635,7 @@ const Headteacher = () => {
 
         {/* Staging Tab */}
         <TabPanel value={activeTab} index={3}>
-          <Paper className="p-3 sm:p-4 md:p-6 rounded-xl shadow-lg">
-            <Typography variant="h5" className="font-semibold text-xl sm:text-2xl mb-6">
-              Staged Imports
-            </Typography>
-            <div className="overflow-x-auto">
-              <TableContainer className="rounded-lg overflow-hidden min-w-[600px]">
-                <Table>
-                  <TableHead>
-                    <TableRow className="bg-gray-50">
-                      <TableCell className="font-semibold">ID</TableCell>
-                      <TableCell className="font-semibold">Data Type</TableCell>
-                      <TableCell className="font-semibold">Status</TableCell>
-                      <TableCell className="font-semibold">Actions</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {stagedImports.map((imp) => (
-                      <TableRow key={imp.id} className="hover:bg-gray-50">
-                        <TableCell>{imp.id}</TableCell>
-                        <TableCell>{imp.data_type}</TableCell>
-                        <TableCell>{imp.status}</TableCell>
-                        <TableCell>
-                          <div className="flex gap-1">
-                            <Button
-                              onClick={() => handleApproveImport(imp.id)}
-                              disabled={imp.status !== 'draft'}
-                              size="small"
-                            >
-                              Approve
-                            </Button>
-                            <Button
-                              onClick={() => handleRejectImport(imp.id)}
-                              color="error"
-                              size="small"
-                            >
-                              Reject
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </div>
-          </Paper>
+          <PendingApprovalsTab />
         </TabPanel>
       </div>
 
@@ -757,7 +758,7 @@ const Headteacher = () => {
       <CSVImporter
         open={importDialog}
         onClose={() => setImportDialog(false)}
-        onImport={handleImportData}
+        onImport={(data) => handleImportData(data, currentImportType)}
       />
     </div>
   );

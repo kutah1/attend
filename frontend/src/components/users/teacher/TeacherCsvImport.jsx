@@ -115,7 +115,7 @@ const TeacherCsvImport = () => {
           upload_timestamp: timestamp,
           data_type: 'students',
           raw_data_json: JSON.stringify(results.data),
-          status: 'pending',
+          status: 'pending_sync',
           error_details: null,
           created_by: user.teacher_code
         });

@@ -30,12 +30,37 @@ const PendingApprovalsTab = () => {
     setLoading(true);
     setError(null);
     try {
-      const imports = await db.import_staging_local
-        .where('school_id')
-        .equals(schoolId)
-        .filter((item) => ['pending_sync', 'error'].includes(item.status))
-        .toArray();
-      setPendingImports(imports);
+      const { data, error: fetchError } = await supabase
+        .from('students_cloud')
+        .select('*')
+        .eq('school_id', schoolId)
+        .eq('status', 'pending_approval');
+
+      if (fetchError) throw fetchError;
+
+      // For display, we might want to re-associate PII from local import_staging_local
+      // This requires fetching corresponding import_staging_local records
+      const pendingStudentsWithPII = await Promise.all(data.map(async (cloudStudent) => {
+        const importRecord = await db.import_staging_local
+          .where('school_id').equals(cloudStudent.school_id)
+          .and(imp => {
+            const parsedData = JSON.parse(imp.raw_data_json);
+            return parsedData.some(s => s.student_code === cloudStudent.student_code);
+          })
+          .first();
+
+        let pii = {};
+        if (importRecord) {
+          const parsedData = JSON.parse(importRecord.raw_data_json);
+          const matchingStudent = parsedData.find(s => s.student_code === cloudStudent.student_code);
+          if (matchingStudent) {
+            pii = { first_name: matchingStudent.first_name, last_name: matchingStudent.last_name };
+          }
+        }
+        return { ...cloudStudent, ...pii, import_staging_id: importRecord?.id };
+      }));
+
+      setPendingImports(pendingStudentsWithPII);
     } catch (err) {
       console.error('Error fetching pending imports:', err);
       setError('Failed to load pending imports.');
@@ -58,39 +83,45 @@ const PendingApprovalsTab = () => {
     });
   };
 
-  const handleApprove = async (importId) => {
-    setProcessing(importId, true);
+  const handleApprove = async (studentId, importStagingId) => {
+    setProcessing(studentId, true);
     try {
       const { error: updateError } = await supabase
         .from('students_cloud')
         .update({ status: 'enrolled' })
-        .eq('import_id', importId);
+        .eq('id', studentId);
 
       if (updateError) throw new Error(updateError.message);
 
-      await db.import_staging_local.update(importId, { status: 'complete' });
-      toast.success('Import approved successfully!');
+      if (importStagingId) {
+        await db.import_staging_local.update(importStagingId, { status: 'complete' });
+      }
+      toast.success('Student approved successfully!');
       fetchPendingImports();
     } catch (err) {
-      console.error('Error approving import:', err);
-      toast.error(`Failed to approve import: ${err.message}`);
+      console.error('Error approving student:', err);
+      toast.error(`Failed to approve student: ${err.message}`);
     } finally {
-      setProcessing(importId, false);
+      setProcessing(studentId, false);
     }
   };
 
-  const handleReject = async (importId) => {
-    setProcessing(importId, true);
+  const handleReject = async (studentId, importStagingId) => {
+    setProcessing(studentId, true);
     try {
-      await supabase.from('students_cloud').delete().eq('import_id', importId);
-      await db.import_staging_local.update(importId, { status: 'rejected' });
-      toast.info('Import rejected.');
+      const { error: deleteError } = await supabase.from('students_cloud').delete().eq('id', studentId);
+      if (deleteError) throw new Error(deleteError.message);
+
+      if (importStagingId) {
+        await db.import_staging_local.update(importStagingId, { status: 'rejected' });
+      }
+      toast.info('Student rejected.');
       fetchPendingImports();
     } catch (err) {
-      console.error('Error rejecting import:', err);
-      toast.error(`Failed to reject import: ${err.message}`);
+      console.error('Error rejecting student:', err);
+      toast.error(`Failed to reject student: ${err.message}`);
     } finally {
-      setProcessing(importId, false);
+      setProcessing(studentId, false);
     }
   };
 
@@ -156,7 +187,7 @@ const PendingApprovalsTab = () => {
                           color="success"
                           size="small"
                           disabled={isProcessing}
-                          onClick={() => handleApprove(item.id)}
+                          onClick={() => handleApprove(item.id, item.import_staging_id)}
                         >
                           Approve
                         </Button>
@@ -165,7 +196,7 @@ const PendingApprovalsTab = () => {
                           color="error"
                           size="small"
                           disabled={isProcessing}
-                          onClick={() => handleReject(item.id)}
+                          onClick={() => handleReject(item.id, item.import_staging_id)}
                         >
                           Reject
                         </Button>

@@ -10,8 +10,9 @@ import {
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import { styled } from '@mui/material/styles';
 import { toast } from 'sonner';
-import useAttendanceStore from '../../../stores/attendanceStore';
 import useAuthStore from '../../../stores/authStore';
+import { db } from '../../../db';
+import Papa from 'papaparse';
 
 /**
  * Hidden input for file selection.
@@ -32,9 +33,9 @@ const TeacherCsvImport = () => {
   // ---------------------
   // Stores & Auth
   // ---------------------
-  const { importStudentsFromCsv } = useAttendanceStore(); // Function to stage student CSV import
   const { user } = useAuthStore(); // Current logged-in teacher info
-  const schoolId = user?.schoolId;
+  const schoolId = user?.profile?.school_id;
+  const classId = user?.profile?.class_id;
 
   // ---------------------
   // Component State
@@ -89,16 +90,40 @@ const TeacherCsvImport = () => {
       try {
         const csvString = e.target.result;
 
-        // Stage CSV import in the store
-        const result = await importStudentsFromCsv(csvString, schoolId, user.teacher_code);
+        // Parse CSV data
+        const results = Papa.parse(csvString, {
+          header: true,
+          skipEmptyLines: true,
+          transformHeader: header => header.trim(),
+        });
 
-        if (result.success) {
-          toast.success('CSV uploaded and staged for approval!');
-          setFile(null); // Reset selected file
-          if (fileInputRef.current) fileInputRef.current.value = ''; // Reset input
-        } else {
-          throw new Error(result.error || 'Failed to stage CSV import.');
+        if (results.errors.length > 0) {
+          throw new Error(`CSV parsing errors: ${results.errors.map(e => e.message).join(', ')}`);
         }
+
+        // Validate required columns
+        const requiredColumns = ['student_code', 'first_name', 'last_name'];
+        const missingColumns = requiredColumns.filter(col => !results.meta.fields.includes(col));
+        if (missingColumns.length > 0) {
+          throw new Error(`Missing required columns: ${missingColumns.join(', ')}`);
+        }
+
+        // Stage the import in import_staging_local
+        const timestamp = new Date().toISOString();
+        await db.import_staging_local.add({
+          school_id: schoolId,
+          upload_timestamp: timestamp,
+          data_type: 'students',
+          raw_data_json: JSON.stringify(results.data),
+          status: 'pending',
+          error_details: null,
+          created_by: user.teacher_code
+        });
+
+        toast.success('CSV uploaded and staged for approval!');
+        setFile(null); // Reset selected file
+        if (fileInputRef.current) fileInputRef.current.value = ''; // Reset input
+
       } catch (err) {
         console.error('CSV processing error:', err);
         setError(err.message);

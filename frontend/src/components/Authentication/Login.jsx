@@ -28,52 +28,13 @@ const Login = () => {
     setLoading(true);
 
     try {
-      // Validate credentials
-      if (formData.password !== 'demo123') {
-        throw new Error('Invalid password');
+      const user = await login(formData.email, formData.password);
+      
+      if (user) {
+        toast.success('Logged in successfully');
+        const redirectTo = user.role === 'headteacher' ? '/headteacher' : '/teacher';
+        navigate(location.state?.from?.pathname || redirectTo, { replace: true });
       }
-
-      let user;
-      if (formData.email === 'head@demo.com') {
-        user = {
-          id: '1',
-          name: 'Mr. Johnson',
-          email: formData.email,
-          role: 'headteacher',
-          schoolId: '1',
-          profile: {
-            title: 'School Headteacher',
-            phone: '+1 234-567-8900',
-            address: '123 School Street',
-            joinDate: '2023-01-01'
-          }
-        };
-      } else if (formData.email === 'teacher@demo.com') {
-        user = {
-          id: '2',
-          name: 'Mrs. Smith',
-          email: formData.email,
-          role: 'teacher',
-          schoolId: '1',
-          profile: {
-            title: 'Mathematics Teacher',
-            phone: '+1 234-567-8901',
-            address: '456 Teacher Lane',
-            joinDate: '2023-02-15',
-            class: '10A',
-            subject: 'Mathematics'
-          }
-        };
-      } else {
-        throw new Error('Invalid email address');
-      }
-
-      login(user);
-      toast.success('Logged in successfully');
-
-      // Redirect to appropriate dashboard
-      const redirectTo = user.role === 'headteacher' ? '/headteacher' : '/teacher';
-      navigate(location.state?.from?.pathname || redirectTo, { replace: true });
     } catch (error) {
       toast.error(error.message || 'Failed to login');
     } finally {

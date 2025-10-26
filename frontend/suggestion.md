@@ -1,0 +1,1 @@
+VITE_ROLE_KEY and VITE_SUPABASE_URL are what I want to use in the edge.md so rewrite it 

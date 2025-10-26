@@ -42,19 +42,15 @@ import useAuthStore from '../../../stores/authStore';
 import ProfileModal from '../../shared/ProfileModal';
 import useThemeStore from '../../../stores/themeStore';
 
-// Mock Data
-const MOCK_STUDENTS = [
-  { id: 1, name: 'John Doe', class: '10A', rollNumber: '101' },
-  { id: 2, name: 'Jane Smith', class: '10B', rollNumber: '102' },
-  { id: 3, name: 'Mike Johnson', class: '9A', rollNumber: '103' },
-  { id: 4, name: 'Sarah Williams', class: '9B', rollNumber: '104' },
-  { id: 5, name: 'Tom Brown', class: '11A', rollNumber: '105' },
-].map(student => ({
-  ...student,
-  attendance: 'not_marked',
-  description: '',
-  timestamp: null
-}));
+import { useStudents, useAttendance, useOfflineStatus } from '../../../hooks/useDexie';
+import { db } from '../../../db';
+
+// Attendance status mapping
+const STATUS_MAP = {
+  not_marked: 'Not Marked',
+  present: 'Present',
+  absent: 'Absent'
+};
 
 
 
@@ -65,43 +61,85 @@ const Teacher = () => {
   const { darkMode, toggleDarkMode } = useThemeStore();
   
   // State
-  const [students, setStudents] = useState(MOCK_STUDENTS);
   const [searchQuery, setSearchQuery] = useState('');
   const [descriptionDialog, setDescriptionDialog] = useState({ open: false, studentId: null });
   const [description, setDescription] = useState('');
   const [profileMenu, setProfileMenu] = useState(null);
   const [profileDialog, setProfileDialog] = useState(false);
   const [saved, setSaved] = useState(true);
+  const [selectedDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+
+  // Get user info from auth store
+  const classId = user?.profile?.class_id;
+  const schoolId = user?.profile?.school_id;
+  const teacherCode = user?.profile?.teacher_code;
+
+  // Use Dexie hooks for live data
+  const students = useStudents(classId, schoolId) || [];
+  const attendanceRecords = useAttendance(classId, selectedDate, schoolId) || [];
+  const isOffline = useOfflineStatus();
 
   // Handle bulk attendance marking
-  const markBulkAttendance = (status) => {
-    setStudents(students.map(student => ({
-      ...student,
-      attendance: status,
-      timestamp: format(new Date(), 'yyyy-MM-dd HH:mm:ss')
-    })));
-    setSaved(false);
+  const markBulkAttendance = async (status) => {
+    try {
+      const timestamp = new Date().toISOString();
+      const bulkData = students.map(student => ({
+        school_id: schoolId,
+        class_id: classId,
+        student_code: student.student_code,
+        teacher_code: teacherCode,
+        date: selectedDate,
+        status,
+        notes: '',
+        local_updated_at: timestamp,
+        server_updated_at: null,
+        is_deleted: 0,
+        needs_sync: 1
+      }));
+
+      await db.attendance.bulkPut(bulkData);
+      setSaved(false);
+      toast.success('Bulk attendance marked');
+    } catch (error) {
+      toast.error('Failed to mark bulk attendance');
+      console.error(error);
+    }
   };
 
   // Handle save attendance
-  const handleSaveAttendance = () => {
-    // In a real app, this would make an API call
-    setSaved(true);
-    toast.success('Attendance saved successfully');
+  const handleSaveAttendance = async () => {
+    try {
+      // All changes are already saved to Dexie
+      // Just trigger a sync
+      await db.attendance
+        .where('class_id')
+        .equals(classId)
+        .and(r => r.date === selectedDate)
+        .and(r => r.needs_sync === 1)
+        .modify({ needs_sync: 0 });
+      
+      setSaved(true);
+      toast.success('Attendance saved successfully');
+    } catch (error) {
+      toast.error('Failed to save attendance');
+      console.error(error);
+    }
   };
 
   // Handle CSV export
   const handleExportCSV = () => {
-    const headers = ['ID', 'Name', 'Roll Number', 'Class', 'Status', 'Description', 'Timestamp'];
-    const csvData = students.map(student => [
-      student.id,
-      student.name,
-      student.rollNumber,
-      student.class,
-      student.attendance,
-      student.description,
-      student.timestamp || '-'
-    ]);
+    const headers = ['Date', 'Student Code', 'Name', 'Status', 'Description', 'Last Updated'];
+    const csvData = attendanceRecords.map(record => {
+      const student = students.find(s => s.student_code === record.student_code);
+      return [
+        record.date,
+        record.student_code,
+        student ? `${student.first_name} ${student.last_name}` : 'Unknown',
+        STATUS_MAP[record.status] || record.status,
+        record.notes || '',
+        format(new Date(record.local_updated_at), 'yyyy-MM-dd HH:mm:ss')
+      ];
+    });
     
     const csvContent = [
       headers.join(','),
@@ -124,27 +162,61 @@ const Teacher = () => {
   );
 
   // Handle attendance change
-  const handleAttendanceChange = (studentId, status) => {
-    setStudents(students.map(student =>
-      student.id === studentId
-        ? { 
-            ...student, 
-            attendance: status, 
-            timestamp: format(new Date(), 'yyyy-MM-dd HH:mm:ss')
-          }
-        : student
-    ));
+  const handleAttendanceChange = async (studentCode, status) => {
+    try {
+      const timestamp = new Date().toISOString();
+      await db.attendance.put({
+        school_id: schoolId,
+        class_id: classId,
+        student_code: studentCode,
+        teacher_code: teacherCode,
+        date: selectedDate,
+        status,
+        notes: attendanceRecords.find(r => r.student_code === studentCode)?.notes || '',
+        local_updated_at: timestamp,
+        server_updated_at: null,
+        is_deleted: 0,
+        needs_sync: 1
+      });
+      setSaved(false);
+    } catch (error) {
+      toast.error('Failed to update attendance');
+      console.error(error);
+    }
   };
 
   // Handle description save
-  const handleDescriptionSave = () => {
-    setStudents(students.map(student =>
-      student.id === descriptionDialog.studentId
-        ? { ...student, description }
-        : student
-    ));
-    setDescriptionDialog({ open: false, studentId: null });
-    setDescription('');
+  const handleDescriptionSave = async () => {
+    try {
+      const record = attendanceRecords.find(r => r.student_code === descriptionDialog.studentId);
+      if (record) {
+        await db.attendance.update(record.id, {
+          notes: description,
+          local_updated_at: new Date().toISOString(),
+          needs_sync: 1
+        });
+      } else {
+        await db.attendance.add({
+          school_id: schoolId,
+          class_id: classId,
+          student_code: descriptionDialog.studentId,
+          teacher_code: teacherCode,
+          date: selectedDate,
+          status: 'not_marked',
+          notes: description,
+          local_updated_at: new Date().toISOString(),
+          server_updated_at: null,
+          is_deleted: 0,
+          needs_sync: 1
+        });
+      }
+      setSaved(false);
+      setDescriptionDialog({ open: false, studentId: null });
+      setDescription('');
+    } catch (error) {
+      toast.error('Failed to save description');
+      console.error(error);
+    }
   };
 
   return (
@@ -264,50 +336,61 @@ const Teacher = () => {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {filteredStudents.map((student) => (
-                  <TableRow 
-                    key={student.id} 
-                    hover 
-                    className={darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-50'}
-                  >
-                    <TableCell className={darkMode ? 'text-white' : ''}>{student.rollNumber}</TableCell>
-                    <TableCell className={darkMode ? 'text-white' : ''}>{student.name}</TableCell>
-                    <TableCell>
-                      <Select
-                        value={student.attendance}
-                        onChange={(e) => {
-                          handleAttendanceChange(student.id, e.target.value);
-                          setSaved(false);
-                        }}
-                        size="small"
-                        className={`w-32 ${darkMode ? 'text-white bg-gray-700' : ''}`}
-                        MenuProps={{
-                          PaperProps: {
-                            className: darkMode ? 'bg-gray-700 text-white' : ''
-                          }
-                        }}
-                      >
-                        <MenuItem value="not_marked">Not Marked</MenuItem>
-                        <MenuItem value="present">Present</MenuItem>
-                        <MenuItem value="absent">Absent</MenuItem>
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <IconButton
-                        onClick={() => {
-                          setDescriptionDialog({ open: true, studentId: student.id });
-                          setDescription(student.description);
-                        }}
-                        className={`hover:bg-green-50 ${darkMode ? 'text-white' : ''}`}
-                      >
-                        <DescriptionIcon />
-                      </IconButton>
-                    </TableCell>
-                    <TableCell className={darkMode ? 'text-white' : ''}>
-                      {student.timestamp || '-'}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {filteredStudents.map((student) => {
+                  const attendanceRecord = attendanceRecords.find(
+                    r => r.student_code === student.student_code
+                  );
+                  
+                  return (
+                    <TableRow 
+                      key={student.student_code} 
+                      hover 
+                      className={darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-50'}
+                    >
+                      <TableCell className={darkMode ? 'text-white' : ''}>
+                        {student.student_code}
+                      </TableCell>
+                      <TableCell className={darkMode ? 'text-white' : ''}>
+                        {`${student.first_name} ${student.last_name}`}
+                      </TableCell>
+                      <TableCell>
+                        <Select
+                          value={attendanceRecord?.status || 'not_marked'}
+                          onChange={(e) => {
+                            handleAttendanceChange(student.student_code, e.target.value);
+                          }}
+                          size="small"
+                          className={`w-32 ${darkMode ? 'text-white bg-gray-700' : ''}`}
+                          MenuProps={{
+                            PaperProps: {
+                              className: darkMode ? 'bg-gray-700 text-white' : ''
+                            }
+                          }}
+                        >
+                          <MenuItem value="not_marked">Not Marked</MenuItem>
+                          <MenuItem value="present">Present</MenuItem>
+                          <MenuItem value="absent">Absent</MenuItem>
+                        </Select>
+                      </TableCell>
+                      <TableCell>
+                        <IconButton
+                          onClick={() => {
+                            setDescriptionDialog({ open: true, studentId: student.student_code });
+                            setDescription(attendanceRecord?.notes || '');
+                          }}
+                          className={`hover:bg-green-50 ${darkMode ? 'text-white' : ''}`}
+                        >
+                          <DescriptionIcon />
+                        </IconButton>
+                      </TableCell>
+                      <TableCell className={darkMode ? 'text-white' : ''}>
+                        {attendanceRecord?.local_updated_at 
+                          ? format(new Date(attendanceRecord.local_updated_at), 'yyyy-MM-dd HH:mm:ss')
+                          : '-'}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </TableContainer>

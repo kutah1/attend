@@ -32,6 +32,7 @@ import {
   Search as SearchIcon,
   Save as SaveIcon,
   Download as DownloadIcon,
+  Upload as UploadIcon,
   LogoutRounded as LogoutIcon,
   AccountCircle as AccountIcon,
   Settings as SettingsIcon,
@@ -39,28 +40,13 @@ import {
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
-import useAttendanceStore from '../../../stores/attendanceStore';
-import { exportToCsv, generateAttendanceReport } from '../../../utils/exportUtils';
+import { db } from '../../../db';
+import { exportToCsv } from '../../../utils/exportUtils';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import ProfileModal from '../../shared/ProfileModal';
 import useAuthStore from '../../../stores/authStore';
-
-// Mock Data
-const MOCK_STUDENTS = [
-  { id: 1, name: 'John Doe', class: '10A', rollNumber: '101' },
-  { id: 2, name: 'Jane Smith', class: '10B', rollNumber: '102' },
-  { id: 3, name: 'Mike Johnson', class: '9A', rollNumber: '103' },
-  { id: 4, name: 'Sarah Williams', class: '9B', rollNumber: '104' },
-  { id: 5, name: 'Tom Brown', class: '11A', rollNumber: '105' },
-];
-
-const MOCK_TEACHERS = [
-  { id: 1, name: 'Mr. Anderson', subject: 'Mathematics', contact: '123-456-7890' },
-  { id: 2, name: 'Mrs. Davis', subject: 'English', contact: '234-567-8901' },
-  { id: 3, name: 'Mr. Wilson', subject: 'Science', contact: '345-678-9012' },
-  { id: 4, name: 'Ms. Taylor', subject: 'History', contact: '456-789-0123' },
-  { id: 5, name: 'Mr. Martinez', subject: 'Physics', contact: '567-890-1234' },
-];
+import { useStudents, useTeachers, useClasses, useAttendance, useStagedImports } from '../../../hooks/useDexie';
+import CSVImporter from '../../shared/CSVImporter';
 
 // TabPanel component for handling tab content
 function TabPanel({ children, value, index }) {
@@ -73,7 +59,7 @@ function TabPanel({ children, value, index }) {
 
 const Headteacher = () => {
   const navigate = useNavigate();
-  const { user, logout: authLogout } = useAuthStore();
+  const { user, logout: authLogout, schoolId } = useAuthStore();
   
   // State management
   const [activeTab, setActiveTab] = useState(0);
@@ -82,21 +68,18 @@ const Headteacher = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [profileMenu, setProfileMenu] = useState(null);
   const [profileDialog, setProfileDialog] = useState(false);
+  const [importDialog, setImportDialog] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
 
-  // Get data from store
-  const {
-    students,
-    teachers,
-    addStudent,
-    updateStudent,
-    deleteStudent,
-    addTeacher,
-    updateTeacher,
-    deleteTeacher,
-    attendance,
-    logout,
-  } = useAttendanceStore();
+  // Get user's school ID from auth store
+  // const schoolId = user?.profile?.school_id; // Old incorrect line
+
+  // Use Dexie hooks for live data
+  const students = useStudents(schoolId) || [];
+  const teachers = useTeachers(schoolId) || [];
+  const classes = useClasses(schoolId) || [];
+  const stagedImports = useStagedImports(schoolId) || [];
+  const currentDate = new Date().toISOString().split('T')[0];
 
   // Handle profile menu
   const handleProfileMenuClick = (event) => {
@@ -132,9 +115,9 @@ const Headteacher = () => {
   );
 
   const filteredTeachers = teachers.filter(teacher =>
-    teacher.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    teacher.subject.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    teacher.contact.toLowerCase().includes(searchQuery.toLowerCase())
+    (teacher.first_name && teacher.first_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (teacher.last_name && teacher.last_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (teacher.email && teacher.email.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   const formatDate = (date) => {
@@ -154,52 +137,59 @@ const Headteacher = () => {
   };
 
   // Handle export to CSV
-  // Mock attendance data
-  const MOCK_ATTENDANCE = {
-    '10A': [
-      { studentId: 1, status: 'present', date: '2025-10-01' },
-      { studentId: 1, status: 'present', date: '2025-10-02' },
-      { studentId: 1, status: 'absent', date: '2025-10-03' },
-      { studentId: 2, status: 'present', date: '2025-10-01' },
-      { studentId: 2, status: 'present', date: '2025-10-02' },
-      { studentId: 2, status: 'present', date: '2025-10-03' },
-    ],
-    '10B': [
-      { studentId: 3, status: 'present', date: '2025-10-01' },
-      { studentId: 3, status: 'absent', date: '2025-10-02' },
-      { studentId: 4, status: 'present', date: '2025-10-01' },
-      { studentId: 4, status: 'present', date: '2025-10-02' },
-    ],
-  };
-
   const handleExport = async (classId) => {
     try {
       setExportLoading(true);
-      const classTeacher = MOCK_TEACHERS.find(t => t.subject === 'Mathematics');
-      const classAttendance = MOCK_ATTENDANCE[classId] || [];
+
+      // Get attendance records for the class
+      const classStudents = await db.students_local
+        .where('class_id')
+        .equals(classId)
+        .and(s => !s.is_deleted)
+        .toArray();
+
+      const startOfMonth = new Date();
+      startOfMonth.setDate(1);
+      const startDate = startOfMonth.toISOString().split('T')[0];
+      const endDate = new Date().toISOString().split('T')[0];
+
+      // Get attendance records
+      const attendanceRecords = await db.attendance
+        .where('class_id')
+        .equals(classId)
+        .and(r => !r.is_deleted)
+        .and(r => r.date >= startDate && r.date <= endDate)
+        .toArray();
+
+      // Get class teacher
+      const classTeacher = await db.teachers_local
+        .where('class_id')
+        .equals(classId)
+        .and(t => !t.is_deleted)
+        .first();
       
-      const reportData = MOCK_STUDENTS
-        .filter(student => student.class === classId)
-        .map(student => {
-          const studentAttendance = classAttendance.filter(a => a.studentId === student.id);
-          const presentCount = studentAttendance.filter(a => a.status === 'present').length;
-          const totalDays = classAttendance.filter(a => a.studentId === student.id).length;
-          
-          return {
-            rollNumber: student.rollNumber,
-            name: student.name,
-            totalClasses: totalDays,
-            present: presentCount,
-            percentage: totalDays ? Math.round((presentCount / totalDays) * 100) : 0,
-            teacher: classTeacher.name
-          };
-        });
+      const reportData = await Promise.all(classStudents.map(async student => {
+        const studentAttendance = attendanceRecords.filter(a => a.student_code === student.student_code);
+        const presentCount = studentAttendance.filter(a => a.status === 'present').length;
+        const totalDays = studentAttendance.length;
+        
+        return {
+          studentCode: student.student_code,
+          name: `${student.first_name} ${student.last_name}`,
+          totalClasses: totalDays,
+          present: presentCount,
+          absent: totalDays - presentCount,
+          percentage: totalDays ? Math.round((presentCount / totalDays) * 100) : 0,
+          teacher: classTeacher ? `${classTeacher.first_name} ${classTeacher.last_name}` : 'Not Assigned'
+        };
+      }));
 
       const headers = [
-        { key: 'rollNumber', label: 'Roll Number' },
+        { key: 'studentCode', label: 'Student Code' },
         { key: 'name', label: 'Student Name' },
         { key: 'totalClasses', label: 'Total Classes' },
         { key: 'present', label: 'Present' },
+        { key: 'absent', label: 'Absent' },
         { key: 'percentage', label: 'Attendance %' },
         { key: 'teacher', label: 'Class Teacher' }
       ];
@@ -219,32 +209,103 @@ const Headteacher = () => {
     }
   };
 
-  // Handle form submission for edit
-  const onSubmit = (formData) => {
-    const { type, data } = editDialog;
-    
-    if (type === 'student') {
-      updateStudent(data.id, formData);
-    } else {
-      updateTeacher(data.id, formData);
+  const handleImport = () => {
+    setImportDialog(true);
+  };
+
+  const handleImportData = async (data) => {
+    try {
+      const importId = `import_${Date.now()}`;
+      await db.import_staging_local.add({
+        id: importId,
+        school_id: schoolId,
+        upload_timestamp: new Date().toISOString(),
+        data_type: 'student', // Assuming student import for now
+        raw_data_json: JSON.stringify(data),
+        status: 'draft',
+        created_by: user.id,
+      });
+      toast.success('CSV data staged for import. Please review and sync.');
+    } catch (error) {
+      console.error('Error staging CSV data:', error);
+      toast.error('Failed to stage CSV data.');
     }
-    
-    toast.success(`${type} updated successfully`);
-    setEditDialog({ open: false, type: '', data: null });
+  };
+
+  const handleApproveImport = async (id) => {
+    try {
+      await db.import_staging_local.update(id, { status: 'pending_sync' });
+      toast.success('Import approved and queued for sync.');
+    } catch (error) {
+      console.error('Error approving import:', error);
+      toast.error('Failed to approve import.');
+    }
+  };
+
+  const handleRejectImport = async (id) => {
+    try {
+      await db.import_staging_local.delete(id);
+      toast.success('Import rejected.');
+    } catch (error) {
+      console.error('Error rejecting import:', error);
+      toast.error('Failed to reject import.');
+    }
+  };
+
+  // Handle form submission for edit
+  const onSubmit = async (formData) => {
+    try {
+      const { type, data } = editDialog;
+      const timestamp = new Date().toISOString();
+      
+      if (type === 'student') {
+        await db.students_local.update(data.student_code, {
+          ...formData,
+          local_updated_at: timestamp,
+          needs_sync: 1
+        });
+      } else {
+        await db.teachers_local.update(data.teacher_code, {
+          ...formData,
+          local_updated_at: timestamp,
+          needs_sync: 1
+        });
+      }
+      
+      toast.success(`${type} updated successfully`);
+      setEditDialog({ open: false, type: '', data: null });
+    } catch (error) {
+      console.error('Update error:', error);
+      toast.error(`Failed to update ${editDialog.type}`);
+    }
   };
 
   // Handle delete
-  const handleDelete = () => {
-    const { type, id } = deleteDialog;
-    
-    if (type === 'student') {
-      deleteStudent(id);
-    } else {
-      deleteTeacher(id);
+  const handleDelete = async () => {
+    try {
+      const { type, id } = deleteDialog;
+      const timestamp = new Date().toISOString();
+      
+      if (type === 'student') {
+        await db.students_local.update(id, {
+          is_deleted: 1,
+          local_updated_at: timestamp,
+          needs_sync: 1
+        });
+      } else {
+        await db.teachers_local.update(id, {
+          is_deleted: 1,
+          local_updated_at: timestamp,
+          needs_sync: 1
+        });
+      }
+      
+      toast.success(`${type} deleted successfully`);
+      setDeleteDialog({ open: false, type: '', id: null });
+    } catch (error) {
+      console.error('Delete error:', error);
+      toast.error(`Failed to delete ${deleteDialog.type}`);
     }
-    
-    toast.success(`${type} deleted successfully`);
-    setDeleteDialog({ open: false, type: '', id: null });
   };
 
   return (
@@ -259,22 +320,6 @@ const Headteacher = () => {
             </Typography>
           </div>
           <div className="flex items-center gap-2 sm:gap-4">
-            <Button
-              variant="outlined"
-              onClick={() => handleExport(activeTab === 2 ? null : students[0]?.class)}
-              className="border-[#0cff41] text-[#0cff41] hover:bg-green-50 hidden sm:flex"
-              startIcon={<SaveIcon />}
-              disabled={exportLoading}
-            >
-              {exportLoading ? 'Exporting...' : 'Export Data'}
-            </Button>
-            <IconButton 
-              className="sm:hidden text-[#0cff41]"
-              onClick={() => handleExport(activeTab === 2 ? null : students[0]?.class)}
-              disabled={exportLoading}
-            >
-              <SaveIcon />
-            </IconButton>
             <IconButton color="inherit" onClick={handleProfileMenuClick}>
               <AccountIcon />
             </IconButton>
@@ -322,6 +367,7 @@ const Headteacher = () => {
           <Tab label="Students" />
           <Tab label="Teachers" />
           <Tab label="Attendance Reports" />
+          <Tab label="Staging" />
         </Tabs>
       </Box>
 
@@ -333,6 +379,25 @@ const Headteacher = () => {
               <Typography variant="h5" className="font-semibold text-xl sm:text-2xl">
                 Student Management
               </Typography>
+              <div className="flex gap-2">
+                <Button
+                  variant="outlined"
+                  onClick={handleImport}
+                  className="border-[#0cff41] text-[#0cff41] hover:bg-green-50"
+                  startIcon={<UploadIcon />}
+                >
+                  Import Students
+                </Button>
+                <Button
+                  variant="outlined"
+                  onClick={() => handleExport(activeTab === 2 ? null : students[0]?.class)}
+                  className="border-[#0cff41] text-[#0cff41] hover:bg-green-50"
+                  startIcon={<SaveIcon />}
+                  disabled={exportLoading}
+                >
+                  Export Students
+                </Button>
+              </div>
               <TextField
                 placeholder="Search students..."
                 variant="outlined"
@@ -401,6 +466,25 @@ const Headteacher = () => {
               <Typography variant="h5" className="font-semibold text-xl sm:text-2xl">
                 Teacher Management
               </Typography>
+              <div className="flex gap-2">
+                <Button
+                  variant="outlined"
+                  onClick={handleImport}
+                  className="border-[#0cff41] text-[#0cff41] hover:bg-green-50"
+                  startIcon={<UploadIcon />}
+                >
+                  Import Teachers
+                </Button>
+                <Button
+                  variant="outlined"
+                  onClick={() => handleExport(activeTab === 2 ? null : students[0]?.class)}
+                  className="border-[#0cff41] text-[#0cff41] hover:bg-green-50"
+                  startIcon={<SaveIcon />}
+                  disabled={exportLoading}
+                >
+                  Export Teachers
+                </Button>
+              </div>
               <TextField
                 placeholder="Search teachers..."
                 variant="outlined"
@@ -424,17 +508,17 @@ const Headteacher = () => {
                   <TableHead>
                     <TableRow className="bg-gray-50">
                       <TableCell className="font-semibold">Name</TableCell>
-                      <TableCell className="font-semibold">Subject</TableCell>
-                      <TableCell className="font-semibold">Contact</TableCell>
+                      <TableCell className="font-semibold">Email</TableCell>
+                      <TableCell className="font-semibold">Role</TableCell>
                       <TableCell className="font-semibold">Actions</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {filteredTeachers.map((teacher) => (
                       <TableRow key={teacher.id} className="hover:bg-gray-50">
-                        <TableCell className="font-medium">{teacher.name}</TableCell>
-                        <TableCell>{teacher.subject}</TableCell>
-                        <TableCell>{teacher.contact}</TableCell>
+                        <TableCell className="font-medium">{`${teacher.first_name} ${teacher.last_name}`}</TableCell>
+                        <TableCell>{teacher.email}</TableCell>
+                        <TableCell>{teacher.role}</TableCell>
                         <TableCell>
                           <div className="flex gap-1">
                             <IconButton 
@@ -470,30 +554,85 @@ const Headteacher = () => {
             </Typography>
             
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-              {['10A', '10B', '9A', '9B', '11A'].map((className) => (
-                <Paper key={className} className="p-3 sm:p-4 rounded-lg hover:shadow-md transition-shadow">
-                  <Typography variant="h6" className="mb-2">Class {className}</Typography>
-                  <div className="flex flex-col sm:flex-row justify-between gap-3 sm:items-center">
-                    <div>
-                      <Typography variant="body2" color="textSecondary">
-                        Teacher: Mr. Anderson
-                      </Typography>
-                      <Typography variant="body2" color="textSecondary">
-                        Last Updated: {formatDate(new Date())}
-                      </Typography>
+              {classes.map((cls) => {
+                const classTeacher = teachers.find(t => t.class_id === cls.id);
+                return (
+                  <Paper key={cls.id} className="p-3 sm:p-4 rounded-lg hover:shadow-md transition-shadow">
+                    <Typography variant="h6" className="mb-2">{cls.name}</Typography>
+                    <div className="flex flex-col sm:flex-row justify-between gap-3 sm:items-center">
+                      <div>
+                        <Typography variant="body2" color="textSecondary">
+                          Teacher: {classTeacher 
+                            ? `${classTeacher.first_name} ${classTeacher.last_name}`
+                            : 'Not Assigned'}
+                        </Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          Last Updated: {formatDate(new Date(cls.local_updated_at))}
+                        </Typography>
+                      </div>
+                      <Button
+                        variant="outlined"
+                        className="border-[#0cff41] text-[#0cff41] hover:bg-green-50 w-full sm:w-auto"
+                        startIcon={<DownloadIcon />}
+                        onClick={() => handleExport(cls.id)}
+                        disabled={exportLoading}
+                      >
+                        {exportLoading ? 'Exporting...' : 'Export'}
+                      </Button>
                     </div>
-                    <Button
-                      variant="outlined"
-                      className="border-[#0cff41] text-[#0cff41] hover:bg-green-50 w-full sm:w-auto"
-                      startIcon={<DownloadIcon />}
-                      onClick={() => handleExport(className)}
-                      disabled={exportLoading}
-                    >
-                      {exportLoading ? 'Exporting...' : 'Export'}
-                    </Button>
-                  </div>
-                </Paper>
-              ))}
+                  </Paper>
+                );
+              })}
+            </div>
+          </Paper>
+        </TabPanel>
+
+        {/* Staging Tab */}
+        <TabPanel value={activeTab} index={3}>
+          <Paper className="p-3 sm:p-4 md:p-6 rounded-xl shadow-lg">
+            <Typography variant="h5" className="font-semibold text-xl sm:text-2xl mb-6">
+              Staged Imports
+            </Typography>
+            <div className="overflow-x-auto">
+              <TableContainer className="rounded-lg overflow-hidden min-w-[600px]">
+                <Table>
+                  <TableHead>
+                    <TableRow className="bg-gray-50">
+                      <TableCell className="font-semibold">ID</TableCell>
+                      <TableCell className="font-semibold">Data Type</TableCell>
+                      <TableCell className="font-semibold">Status</TableCell>
+                      <TableCell className="font-semibold">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {stagedImports.map((imp) => (
+                      <TableRow key={imp.id} className="hover:bg-gray-50">
+                        <TableCell>{imp.id}</TableCell>
+                        <TableCell>{imp.data_type}</TableCell>
+                        <TableCell>{imp.status}</TableCell>
+                        <TableCell>
+                          <div className="flex gap-1">
+                            <Button
+                              onClick={() => handleApproveImport(imp.id)}
+                              disabled={imp.status !== 'draft'}
+                              size="small"
+                            >
+                              Approve
+                            </Button>
+                            <Button
+                              onClick={() => handleRejectImport(imp.id)}
+                              color="error"
+                              size="small"
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
             </div>
           </Paper>
         </TabPanel>
@@ -613,6 +752,12 @@ const Headteacher = () => {
         open={profileDialog} 
         onClose={() => setProfileDialog(false)} 
         user={user}
+      />
+
+      <CSVImporter
+        open={importDialog}
+        onClose={() => setImportDialog(false)}
+        onImport={handleImportData}
       />
     </div>
   );

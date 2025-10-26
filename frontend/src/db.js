@@ -1,16 +1,133 @@
 // src/db.js
 import Dexie from 'dexie';
 
+// Create database instance
 export const db = new Dexie('AttendanceAppDB');
 
+// Define sync tracking hooks
+function addSyncHooks(table) {
+  if (!table) return;
+  
+  table.hook('creating', (primKey, obj) => {
+    obj.needs_sync = 1;
+    obj.local_updated_at = new Date().toISOString();
+    obj.server_updated_at = null;
+    return obj;
+  });
+  
+  table.hook('updating', (mods) => {
+    if (!Object.prototype.hasOwnProperty.call(mods, 'needs_sync')) {
+      mods.needs_sync = 1;
+    }
+    mods.local_updated_at = new Date().toISOString();
+    return mods;
+  });
+}
+
+// Schema definition for database version 1
 db.version(1).stores({
-  schools: 'id, &slug, name, plan_code, is_deleted, created_at, updated_at, secret_key',
-  classes: 'id, school_id, name, is_deleted, created_at, updated_at, &[school_id+name]',
-  teachers_local: 'id, &teacher_code, school_id, first_name, last_name, role, approved, is_deleted, created_at, updated_at',
-  students_local: 'id, &student_code, school_id, class_id, first_name, last_name, status, is_deleted, enrolled_at, created_at, updated_at',
-  attendance: 'id, school_id, class_id, student_code, teacher_code, date, status, notes, local_updated_at, server_updated_at, approved_by, conflict_version, is_deleted, &[student_code+date+school_id]',
-  attendance_queue_local: 'id, school_id, teacher_code, date, payload, is_synced, sync_attempt_count, created_at, updated_at',
-  documents_local: 'id, school_id, &file_path, file_name, file_type, is_downloaded, is_deleted, created_at, updated_at',
-  document_links_local: 'id, document_id, entity_id, entity_type, created_at, &[document_id+entity_id+entity_type]',
-  import_staging_local: 'id, school_id, upload_timestamp, data_type, raw_data_json, status, error_details, created_by'
+  // Core tables with optimistic locking
+  schools: [
+    'id, &slug, name, plan_code, is_deleted',
+    'created_at, updated_at, secret_key, needs_sync'
+  ].join(','),
+  
+  classes: [
+    'id, school_id, name, is_deleted',
+    'created_at, updated_at, &[school_id+name], needs_sync'
+  ].join(','),
+  
+  // PII tables with local data
+  teachers_local: [
+    'id, &teacher_code, *school_id, first_name, last_name',
+    'email, role, approved, is_deleted, reset_token',
+    'reset_token_expires, created_at, updated_at, needs_sync'
+  ].join(','),
+  
+  students_local: [
+    'id, &student_code, *school_id, *class_id',
+    'first_name, last_name, status, is_deleted',
+    'enrolled_at, created_at, updated_at, needs_sync'
+  ].join(','),
+  
+  // Attendance tracking
+  attendance: [
+    'id, *school_id, *class_id, *student_code, *teacher_code',
+    'date, status, notes, local_updated_at, server_updated_at',
+    'approved_by, conflict_version, is_deleted',
+    '&[student_code+date+school_id], needs_sync'
+  ].join(','),
+  
+  attendance_queue_local: [
+    'id, *school_id, *teacher_code, date, payload',
+    'is_synced, sync_attempt_count, retry_after',
+    'created_at, updated_at'
+  ].join(','),
+  
+  // Document management
+  documents_local: [
+    'id, *school_id, &file_path, file_name, file_type',
+    'mime_type, size, hash, is_downloaded, is_deleted',
+    'created_at, updated_at, needs_sync'
+  ].join(','),
+  
+  document_links_local: [
+    'id, *document_id, entity_id, entity_type',
+    'created_at, &[document_id+entity_id+entity_type]',
+    'needs_sync'
+  ].join(','),
+  
+  // Sync and audit
+  audit_logs_local: [
+    'id, *school_id, entity_type, entity_id',
+    'action, actor, details, created_at'
+  ].join(','),
+  
+  sync_queue: [
+    'id, table_name, record_id, action',
+    'retry_count, last_attempt, error, payload',
+    'created_at'
+  ].join(','),
+  
+  sync_meta: [
+    'id, table_name, last_sync_at',
+    'status, error'
+  ].join(','),
+
+  // CSV/Data Import
+  import_staging_local: [
+    'id, school_id, upload_timestamp, data_type',
+    'raw_data_json, status, error_details, created_by'
+  ].join(',')
 });
+
+// Define tables that need sync tracking
+const SYNCED_TABLES = [
+  'schools',
+  'classes',
+  'teachers_local',
+  'students_local', 
+  'attendance',
+  'documents_local',
+  'document_links_local'
+];
+
+// Initialize sync hooks after database opens
+db.on('ready', () => {
+  SYNCED_TABLES.forEach(tableName => {
+    addSyncHooks(db[tableName]);
+  });
+
+  // Initialize sync metadata
+  db.sync_meta.bulkPut([
+    { id: 1, table_name: 'schools', last_sync_at: null, error: null },
+    { id: 2, table_name: 'classes', last_sync_at: null, error: null },
+    { id: 3, table_name: 'teachers_local', last_sync_at: null, error: null },
+    { id: 4, table_name: 'students_local', last_sync_at: null, error: null },
+    { id: 5, table_name: 'attendance', last_sync_at: null, error: null },
+    { id: 6, table_name: 'documents_local', last_sync_at: null, error: null },
+    { id: 7, table_name: 'document_links_local', last_sync_at: null, error: null }
+  ]).catch(() => { /* Ignore if already exists */ });
+});
+
+export default db;

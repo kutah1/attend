@@ -1,24 +1,33 @@
-import React from 'react'
-import { Link } from 'react-router-dom';
-import  { useState } from 'react';
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { supabase } from '../../utils/supabaseClient';
+import { db } from '../../db';
 
 
 const Signup = () => {
+  const navigate = useNavigate();
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
-    tagline: '',
-    language: '',
-    // timezone: ''
+    email: '',
+    password: '',
+    confirmPassword: '',
+    teacherCode: '',
+    schoolId: '',
+    department: ''
   });
 
   const [errors, setErrors] = useState({
     firstName: '',
     lastName: '',
-    tagline: '',
-    language: '',
-    // timezone: ''
+    email: '',
+    password: '',
+    confirmPassword: '',
+    department: ''
   });
+
+  const [isLoading, setIsLoading] = useState(false);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -29,41 +38,84 @@ const Signup = () => {
     const newErrors = {};
     let valid = true;
 
-    const nameRegex = /^[A-Za-z]+$/;
-    const taglineRegex = /^.{5,}$/;
-    const languageRegex = /^[A-Za-z\s]+$/;
-    // const timezoneRegex = /^(GMT[+-]\d{1,2}|UTC[+-]\d{1,2}|[A-Za-z]+\/[A-Za-z_]+)$/;
+    const nameRegex = /^[A-Za-z\s'-]{2,30}$/;
+    const emailRegex = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+    const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{8,}$/;
 
     if (!nameRegex.test(formData.firstName)) {
-      newErrors.firstName = 'First name must contain only letters.';
+      newErrors.firstName = 'First name must be 2-30 characters, letters, spaces, hyphens and apostrophes only.';
       valid = false;
     }
     if (!nameRegex.test(formData.lastName)) {
-      newErrors.lastName = 'Last name must contain only letters.';
+      newErrors.lastName = 'Last name must be 2-30 characters, letters, spaces, hyphens and apostrophes only.';
       valid = false;
     }
-    if (!taglineRegex.test(formData.tagline)) {
-      newErrors.tagline = 'Department must be at least 5 characters long.';
+    if (!emailRegex.test(formData.email)) {
+      newErrors.email = 'Please enter a valid email address.';
       valid = false;
     }
-    if (!languageRegex.test(formData.language)) {
-      newErrors.language = 'Language must contain only letters and spaces.';
+    if (!passwordRegex.test(formData.password)) {
+      newErrors.password = 'Password must be at least 8 characters with at least one letter and one number.';
       valid = false;
     }
-    // if (!timezoneRegex.test(formData.timezone)) {
-    //   newErrors.timezone = 'Enter a valid timezone (e.g., GMT+0, UTC-5, Africa/Accra).';
-    //   valid = false;
-    // }
+    if (formData.password !== formData.confirmPassword) {
+      newErrors.confirmPassword = 'Passwords do not match.';
+      valid = false;
+    }
+    if (formData.department.length < 2) {
+      newErrors.department = 'Department name must be at least 2 characters.';
+      valid = false;
+    }
 
     setErrors(newErrors);
     return valid;
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (validate()) {
-      console.log('Profile data saved:', formData);
-      // Continue submission logic here
+    if (!validate()) return;
+
+    setIsLoading(true);
+    try {
+      // 1. Create auth account
+      const { data: authData, error: authError } = await supabase.auth.signUp({
+        email: formData.email,
+        password: formData.password,
+        options: {
+          data: {
+            role: 'teacher'
+          }
+        }
+      });
+
+      if (authError) throw authError;
+
+      // 2. Store in local Dexie DB
+      await db.teachers_local.add({
+        id: authData.user.id,
+        teacher_code: formData.teacherCode || authData.user.id,
+        school_id: formData.schoolId,
+        first_name: formData.firstName,
+        last_name: formData.lastName,
+        email: formData.email,
+        role: 'teacher',
+        department: formData.department,
+        approved: false,
+        is_deleted: false,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        needs_sync: 1,
+        local_updated_at: new Date().toISOString(),
+        server_updated_at: null
+      });
+
+      toast.success('Registration successful! Please wait for admin approval.');
+      navigate('/login');
+    } catch (error) {
+      console.error('Signup error:', error);
+      toast.error(error.message);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -142,14 +194,13 @@ const Signup = () => {
             )} */}
           </div>
 
-         <Link to='/head'>
           <button
             type="submit"
-            className="bg-[#0cff41] text-white w-full rounded-2xl p-3 font-semibold mt-4"
+            disabled={isLoading}
+            className="bg-[#0cff41] text-white w-full rounded-2xl p-3 font-semibold mt-4 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Save
+            {isLoading ? 'Creating Account...' : 'Create Account'}
           </button>
-          </Link>
         </form>
       </div>
     </div>

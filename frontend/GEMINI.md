@@ -1,4 +1,13 @@
--- SQLite Local Schema (Final Version with Secret Key) that must be converted to  Dexie
+ read GEMINI.md then examine my codebase file by file deeply to understand how the attendance app works now 
+  what to alter, what packages to use from my package.json etc to get my attendance app working and note that 
+  all uis remain constant you are only changing logic behind them uis fields can only be altered if in real 
+  world scenario it will be needed like email must be unchanged for login get it and do this deeper analysis as 
+  a senior softwawre engineer in Web dev with 20 years of xp and a systems desing and thinking experience for 
+  building scalable , maintainable, reliable and real life robust systems.
+
+
+Below is the local and cloud schema redesign for this frontend
+-- SQLite Local Schema (Final Version with Secret Key) that must be converted to  Dexie database 
 
 -- =======================================================
 -- 1. REFERENCE DATA & PII (Read-Only/Core User Data)
@@ -24,7 +33,7 @@ CREATE TABLE IF NOT EXISTS classes (
 -- TEACHERS (LOCAL PII)
 CREATE TABLE IF NOT EXISTS teachers_local (
     id TEXT PRIMARY KEY NOT NULL, teacher_code TEXT UNIQUE NOT NULL, school_id TEXT NOT NULL,
-    first_name TEXT NOT NULL, last_name TEXT NOT NULL,
+    first_name TEXT NOT NULL, last_name TEXT NOT NULL, email TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'teacher', approved BOOLEAN NOT NULL DEFAULT 0,
     is_deleted BOOLEAN NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE

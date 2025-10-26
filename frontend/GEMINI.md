@@ -1,9 +1,9 @@
- read GEMINI.md then examine my codebase file by file deeply to understand how the attendance app works now 
+ read GEMINI.md which is this file then examine my codebase file by file deeply to understand how the attendance app works now 
   what to alter, what packages to use from my package.json etc to get my attendance app working and note that 
   all uis remain constant you are only changing logic behind them uis fields can only be altered if in real 
   world scenario it will be needed like email must be unchanged for login get it and do this deeper analysis as 
   a senior softwawre engineer in Web dev with 20 years of xp and a systems desing and thinking experience for 
-  building scalable , maintainable, reliable and real life robust systems.
+  building scalable , maintainable, reliable and real life robust systems. majority of files have been properly setup but some appear disconnected in such scenario connect them do not create any new files yours is to handle logical issues there is a .env file connect to it etc and the uis  part and ensure that it is consistent with the dexie local db schema throughout and all logical issues are fixed got it
 
 
 Below is the local and cloud schema redesign for this frontend

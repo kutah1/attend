@@ -109,9 +109,10 @@ const Headteacher = () => {
 
   // Filter students and teachers based on search query
   const filteredStudents = students.filter(student =>
-    student.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    student.class.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    student.rollNumber.toLowerCase().includes(searchQuery.toLowerCase())
+    (student.first_name && student.first_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (student.last_name && student.last_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (student.className && student.className.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (student.student_code && student.student_code.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   const filteredTeachers = teachers.filter(teacher =>
@@ -270,6 +271,7 @@ const Headteacher = () => {
         raw_data_json: JSON.stringify(mappedData), // Store mapped data
         status: 'draft',
         created_by: user.id,
+        created_by_role: user.role, // Add user role
       });
       toast.success(`CSV data for ${dataType} staged for import. Please review and sync.`);
     } catch (error) {
@@ -466,18 +468,19 @@ const Headteacher = () => {
                 <Table>
                   <TableHead>
                     <TableRow className="bg-gray-50">
-                      <TableCell className="font-semibold">Name</TableCell>
-                      <TableCell className="font-semibold">Class</TableCell>
-                      <TableCell className="font-semibold">Roll Number</TableCell>
+                      <TableCell className="font-semibold">First Name</TableCell>
+                      <TableCell className="font-semibold">Last Name</TableCell>
+                      <TableCell className="font-semibold">Student Code</TableCell>
                       <TableCell className="font-semibold">Actions</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {filteredStudents.map((student) => (
                       <TableRow key={student.id} className="hover:bg-gray-50">
-                        <TableCell className="font-medium">{student.name}</TableCell>
-                        <TableCell>{student.class}</TableCell>
-                        <TableCell>{student.rollNumber}</TableCell>
+                        <TableCell className="font-medium">{student.first_name}</TableCell>
+                        <TableCell className="font-medium">{student.last_name}</TableCell>
+                        <TableCell>{student.className}</TableCell>
+                        <TableCell>{student.student_code}</TableCell>
                         <TableCell>
                           <div className="flex gap-1">
                             <IconButton 

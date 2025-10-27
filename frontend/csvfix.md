@@ -1,230 +1,83 @@
-# Detailed Plan for CSV Import/Export Functionality
+  Phase 1: Schema Consistency (Student-related)
+   * students_local vs. students_cloud: PII segregation is consistent.
+   * import_staging_local: Correctly serves as a temporary holding area.
 
-This plan outlines the steps to implement robust CSV import/export for students and teachers, ensuring data integrity and seamless synchronization between local DexieDB and cloud Supabase, adhering to both `db.js` and `GEMINI.md` schemas.
+  Phase 2: Analyzing UI Inconsistency of Student Management UI to `db.js` (Revised for Direct Field Mapping)
+   1. `student.name`: db.js has first_name/last_name.
+       * Plan: useStudents hook combines first_name/last_name into fullName. UI displays student.fullName.
+   2. `student.class`: db.js has class_id.
+       * Plan: useStudents hook fetches class.name and adds as className. UI displays student.className.
+   3. `student.rollNumber`: db.js lacks rollNumber.
+       * Plan: UI displays student.student_code and refers to it as "Student Code" or "ID".
 
----
+  Phase 3: Analyzing the *Entire Big Picture* of Disconnected CSV Import Logic (Revised with Headteacher 
+  Auto-Approval and UI-to-DB Consistency)
 
-## Overall Goal:
-Implement a secure and reliable CSV import/export feature for student and teacher data, with local staging, validation, and cloud synchronization, providing clear user feedback throughout the process.
+  Current Flow for CSV Import:
+   * TeacherCsvImport.jsx (teachers) stages data to db.import_staging_local with status: 'pending_sync'.
+   * Headteacher.jsx (handleImportData) (Headteachers) also imports data.
 
----
+  CRITICAL Disconnects (Re-evaluated):
 
-## Phase 1: Dynamic Data Type Handling & Local Validation (Frontend - `Headteacher.jsx`, `CSVImporter.jsx`)
+   1. Missing Dedicated Edge Function for Teacher Imports: syncStagedImports calls process-staged-import (for
+      onboarding). No Edge Function handles teacher-initiated imports requiring pending_approval. This breaks the
+      teacher import workflow.
+   2. Headteacher Auto-Approval Logic Not Reflected: Headteacher imports should be auto-approved (status: 'enrolled').
+       The planned process-teacher-staged-import sets pending_approval, which is incorrect for Headteacher imports.
+   3. `PendingApprovalsTab.jsx` will be empty for teacher imports: Teacher imports won't reach students_cloud for
+      approval.
+   4. `students_local` not populated by teacher imports: db.students_local won't receive teacher-imported students.
+   5. PII Segregation Risk: Edge Functions must not insert PII into students_cloud.
+   6. `class_id` Weak Validation: class_id is not strictly validated in TeacherCsvImport.jsx.
 
-**Objective:** Ensure the frontend correctly identifies the data type (student/teacher) for import and performs initial validation before staging.
+  Consolidated Plan (Revised and Final, with Headteacher Auto-Approval, Edge Function Code, and UI-to-DB 
+  Consistency):
 
-### Action 1.1: Modify `handleImport` in `Headteacher.jsx`
+   1. Update `Headteacher.jsx` UI for Student Management:
+       * Change table header "Roll Number" to "Student Code".
+       * Display student.student_code.
+       * Update search filter to target student.student_code.
+   2. Modify `useStudents` hook (in `src/hooks/useDexie.js`):
+       * Combine first_name/last_name into fullName.
+       * Join class_id with db.classes for className.
+   3. Update `Headteacher.jsx` UI (continued):
+       * Display student.fullName and student.className.
+       * Update search filter to target student.fullName, student.className, and student.student_code.
+   4. CRITICAL: Implement NEW Edge Function: `process-teacher-staged-import.ts`
+       * Purpose: Process teacher-initiated import_staging_local records. Insert into students_cloud with status:
+         'pending_approval', without PII.
+       * Code: (Provided previously, sets pending_approval).
+   5. CRITICAL: Implement NEW Edge Function: `process-headteacher-staged-import.ts`
+       * Purpose: Process Headteacher-initiated import_staging_local records. Insert into students_cloud with status:
+          'enrolled' (auto-approved), without PII.
+       * Code: (Provided previously, sets enrolled).
+   6. CRITICAL: Modify `syncService.js` (`syncStagedImports`):
+       * Invoke the correct Edge Function (process-teacher-staged-import or process-headteacher-staged-import) based
+         on the created_by_role in the imp record.
+   7. CRITICAL: Modify `TeacherCsvImport.jsx` and `Headteacher.jsx` (`handleImportData`):
+       * Include user.role in the import_staging_local record as created_by_role.
+   8. Enhance CSV Import Validation (`TeacherCsvImport.jsx` and `Headteacher.jsx` `handleImportData`):
+       * Add class_id to requiredColumns/expectedStudentHeaders.
 
-*   **Change:** Update the `handleImport` function to accept a `dataType` string argument (`'student'` or `'teacher'`).
-*   **Update `onClick` handlers:** Modify the `onClick` events for the "Import Students" and "Import Teachers" buttons to call `handleImport('student')` and `handleImport('teacher')` respectively.
-*   **Code Snippet (Example):**
-    ```javascript
-    // In Headteacher.jsx
-    const handleImport = (dataType) => {
-      setImportDialog(true);
-      // Store the dataType temporarily if needed, or pass it directly to onImport
-      // For now, we'll pass it directly to handleImportData via CSVImporter
-    };
+  Summary of Missing Components and Plan (Plan Mode - No Codebase Touching):
 
-    // ... inside render ...
-    <Button onClick={() => handleImport('student')}>Import Students</Button>
-    <Button onClick={() => handleImport('teacher')}>Import Teachers</Button>
-    ```
+  A. For Staging UI (`PendingApprovalsTab.jsx`):
+   1. Missing: Display of db.import_staging_local records (in pending_sync or error status) on the Headteacher's
+      device.
+       * Plan: Modify PendingApprovalsTab.jsx to fetch and display these local staged imports alongside cloud-pending
+          approvals.
+   2. Missing: Integration of other potential "awaiting approval" record types.
+       * Plan: Conduct a broader search for other approval workflows in the codebase. If found, integrate them into a
+          unified approval view.
 
-### Action 1.2: Modify `handleImportData` in `Headteacher.jsx`
+  B. For Client-Side Sync to Edge Functions & Headteacher Progress UI:
+   1. Missing: Real-time updates for the Headteacher when new student imports become pending_approval in the cloud.
+       * Plan: Implement Supabase Realtime subscriptions in PendingApprovalsTab.jsx to students_cloud for
+         pending_approval status changes.
+   2. Missing: Dedicated UI to show sync progress/status specifically for the Headteacher's approval workflow.
+       * Plan: Develop a UI component in Headteacher.jsx or PendingApprovalsTab.jsx to display sync status, new
+         pending approvals, and feedback on approval actions.
 
-*   **Change:** Update `handleImportData` to accept `parsedData` (from `CSVImporter`) and the `dataType` (from `handleImport`).
-*   **Implement Local CSV Header Validation:**
-    *   Define `expectedStudentHeaders` and `expectedTeacherHeaders` arrays based on the `db.js` local schema fields that are relevant for import.
-        *   `expectedStudentHeaders = ['student_code', 'first_name', 'last_name', 'class_id']`
-        *   `expectedTeacherHeaders = ['teacher_code', 'first_name', 'last_name', 'email', 'role']`
-    *   Extract headers from `parsedData` (`Object.keys(parsedData[0])`).
-    *   Compare extracted headers with `expectedHeaders` for the given `dataType`.
-    *   If mismatch, display `toast.error` message (e.g., "Invalid CSV format for students. Expected headers: ...") and `return` to prevent staging.
-*   **Update Staging Payload:** Use the received `dataType` when adding to `db.import_staging_local`.
-*   **Code Snippet (Example):**
-    ```javascript
-    // In Headteacher.jsx
-    const handleImportData = async (parsedData, dataType) => {
-      try {
-        // 1. Local Header Validation
-        const csvHeaders = Object.keys(parsedData[0] || {});
-        let expectedHeaders = [];
-        if (dataType === 'student') {
-          expectedHeaders = ['student_code', 'first_name', 'last_name', 'class_id'];
-        } else if (dataType === 'teacher') {
-          expectedHeaders = ['teacher_code', 'first_name', 'last_name', 'email', 'role'];
-        }
-
-        const missingHeaders = expectedHeaders.filter(header => !csvHeaders.includes(header));
-        if (missingHeaders.length > 0) {
-          toast.error(`Missing required headers for ${dataType} import: ${missingHeaders.join(', ')}`);
-          return;
-        }
-
-        // 2. Stage Data
-        const importId = `import_${Date.now()}`;
-        await db.import_staging_local.add({
-          id: importId,
-          school_id: schoolId,
-          upload_timestamp: new Date().toISOString(),
-          data_type: dataType, // Now dynamic
-          raw_data_json: JSON.stringify(parsedData),
-          status: 'draft',
-          created_by: user.id,
-        });
-        toast.success(`CSV data for ${dataType} staged for import. Please review and sync.`);
-      } catch (error) {
-        console.error('Error staging CSV data to Dexie:', error);
-        toast.error('Failed to stage CSV data.');
-      }
-    };
-    ```
-
-### Action 1.3: Update `CSVImporter` `onImport` call
-
-*   **Change:** Ensure `CSVImporter` passes both `parsedData` and the `dataType` to the `onImport` prop. This will require modifying the `CSVImporter` component to accept `dataType` as a prop.
-*   **Code Snippet (Example):**
-    ```javascript
-    // In Headteacher.jsx (where CSVImporter is rendered)
-    <CSVImporter
-      open={importDialog}
-      onClose={() => setImportDialog(false)}
-      onImport={(data) => handleImportData(data, /* need to pass dataType here */)} // This needs refinement
-    />
-
-    // This implies we need to store the dataType in state when handleImport is called
-    // New state: const [currentImportType, setCurrentImportType] = useState(null);
-    // handleImport = (type) => { setImportDialog(true); setCurrentImportType(type); }
-    // onImport={(data) => handleImportData(data, currentImportType)}
-    ```
-
----
-
-## Phase 2: CSV Import/Export Data Mapping (Frontend - `Headteacher.jsx`)
-
-**Objective:** Ensure data is correctly mapped between user-friendly CSV headers and internal schema names during import and export.
-
-### Action 2.1: Refine `handleImportData` (Mapping)
-
-*   **Change:** Before staging, map CSV headers to internal schema names if they differ (e.g., CSV `Student ID` to `student_code`). This ensures consistency. This might involve a simple loop or a mapping object.
-*   **Code Snippet (Example):**
-    ```javascript
-    // Inside handleImportData, after validation, before staging
-    const mappedData = parsedData.map(row => {
-      const newRow = {};
-      if (dataType === 'student') {
-        newRow.student_code = row['student_code'] || row['Student ID']; // Example mapping
-        newRow.first_name = row['first_name'] || row['First Name'];
-        newRow.last_name = row['last_name'] || row['Last Name'];
-        newRow.class_id = row['class_id'] || row['Class ID'];
-        // ... other student fields
-      } else if (dataType === 'teacher') {
-        newRow.teacher_code = row['teacher_code'] || row['Teacher ID'];
-        newRow.first_name = row['first_name'] || row['First Name'];
-        newRow.last_name = row['last_name'] || row['Last Name'];
-        newRow.email = row['email'] || row['Email'];
-        newRow.role = row['role'] || row['Role'] || 'teacher'; // Default role
-        // ... other teacher fields
-      }
-      return newRow;
-    });
-    // Then stringify mappedData instead of rawData
-    // raw_data_json: JSON.stringify(mappedData),
-    ```
-
-### Action 2.2: Refine `handleExport` in `Headteacher.jsx` (Mapping)
-
-*   **Change:** Ensure `exportToCsv` uses a mapping to convert internal schema names (`first_name`, `last_name`, `email`) to user-friendly CSV headers (e.g., `First Name`, `Last Name`, `Email`). This is already partially handled by the `headers` array passed to `exportToCsv`, but ensure it's comprehensive for students and teachers.
-
----
-
-## Phase 3: Edge Function Refinement (Backend - `process-staged-import`)
-
-**Objective:** Ensure the Edge Function performs robust server-side validation and correctly inserts data into the cloud tables.
-
-### Action 3.1: Review `process-staged-import` Edge Function
-
-*   **Verify `dataType` usage:** Confirm `dataType` is correctly used to select `students_cloud` or `teachers_cloud`.
-*   **Implement Robust Server-Side Validation:**
-    *   For each record in `records`:
-        *   **Required Fields:** Check for presence of mandatory fields (e.g., `student_code`, `first_name`, `last_name` for students; `teacher_code`, `first_name`, `last_name`, `email` for teachers). If missing, `throw new Error('Missing required field...')`.
-        *   **Data Types:** Basic type checks (e.g., `email` format, `class_id` as UUID if applicable).
-        *   **Uniqueness:** Before inserting, check if `student_code` or `teacher_code` already exists in the respective cloud table. If so, decide on strategy (skip, update, or error). For now, `insert` will throw a unique constraint error, which is acceptable.
-*   **Schema Mapping:**
-    *   **Students:** Ensure `studentsToInsert` correctly maps `record.student_code`, `record.first_name`, `record.last_name`, `record.class_id` to the `students_cloud` schema.
-    *   **Teachers:** Ensure `teachersToInsert` correctly maps `record.teacher_code`, `record.first_name`, `record.last_name`, `record.email`, `record.role` to the `teachers_cloud` schema.
-*   **Default Values:** Ensure default values like `status: 'enrolled'` for students and `approved: true` for teachers are correctly applied.
-*   **Error Handling:** Ensure `if (error) throw error` correctly captures database errors.
-
----
-
-## Phase 4: Sync Service Integration (Frontend/Backend - `syncService.js`)
-
-**Objective:** Ensure the `syncService` correctly manages the lifecycle of staged imports.
-
-### Action 4.1: `syncStagedImports` in `syncService.js`
-
-*   **Review:** Ensure it correctly handles success/error responses from the `process-staged-import` Edge Function.
-*   **Status Update:** Confirm `db.import_staging_local.update` to `synced` or `error` is correct.
-
-### Action 4.2: Syncing Approved Students/Teachers (Cloud to Local)
-
-*   **Review `syncStudents` and `syncTeachers`:** Ensure these functions correctly pull newly `enrolled` students and `approved` teachers from the cloud and update `students_local` and `teachers_local`. This is crucial for global consistency across devices.
-
----
-
-## Phase 5: Testing & Verification
-
-**Objective:** Provide clear instructions and sample data for thorough testing.
-
-### Action 5.1: Create Test CSV Files
-
-*   **`students.csv`:**
-    ```csv
-    student_code,first_name,last_name,class_id
-    STU001,Alice,Smith,
-    STU002,Bob,Johnson,
-    STU003,Charlie,Brown,
-    ```
-    *(Note: `class_id` can be left blank if no classes are created yet. If you have a class UUID, use it.)*
-
-*   **`teachers.csv`:**
-    ```csv
-    teacher_code,first_name,last_name,email,role
-    TCH001,David,Lee,david.lee@example.com,teacher
-    TCH002,Eve,Davis,eve.davis@example.com,teacher
-    ```
-
-### Action 5.2: Step-by-step Testing Instructions
-
-1.  **Deploy the `process-staged-import` Edge Function:** Ensure it's deployed with the correct secrets.
-2.  **Log in as Headteacher.**
-3.  **Import `students.csv`:**
-    *   Go to the "Student Management" tab.
-    *   Click "Import Students".
-    *   Select `students.csv`.
-    *   Verify the preview in the modal.
-    *   Click "Import".
-    *   Go to the "Staging" tab. Verify the import is listed as "draft".
-    *   Click "Approve". Verify status changes to "pending_sync".
-    *   Wait for sync (or manually trigger if sync interval is long). Verify status changes to "synced".
-    *   Check `students_cloud` table in Supabase. New students should be there.
-    *   Check `students_local` table in Dexie (via browser dev tools). New students should be there.
-4.  **Import `teachers.csv`:**
-    *   Go to the "Teacher Management" tab.
-    *   Click "Import Teachers".
-    *   Select `teachers.csv`.
-    *   Verify the preview in the modal.
-    *   Click "Import".
-    *   Go to the "Staging" tab. Verify the import is listed as "draft".
-    *   Click "Approve". Verify status changes to "pending_sync".
-    *   Wait for sync. Verify status changes to "synced".
-    *   Check `teachers_cloud` table in Supabase. New teachers should be there.
-    *   Check `teachers_local` table in Dexie. New teachers should be there.
-5.  **Test with Malformed CSV (Optional):** Create a CSV with incorrect headers and verify that the local validation prevents staging.
-6.  **Test Duplicate Codes (Optional):** Try importing a student/teacher with an existing `student_code`/`teacher_code` and observe the error handling.
-
----
-
-This detailed plan addresses all aspects of the CSV import/export, from UI to backend, with a strong focus on schema alignment and validation.
+  This revised plan directly addresses the "entire big picture" of disconnected logic, PII segregation, and field
+  consistency for both teacher-initiated and Headteacher-initiated CSV imports, and ensures UI field names directly
+  map to db.js fields.

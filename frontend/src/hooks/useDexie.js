@@ -3,10 +3,17 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 
 export const useStudents = (schoolId) => {
-  return useLiveQuery(
-    () => schoolId ? db.students_local.where({ school_id: schoolId }).toArray() : [],
-    [schoolId]
-  );
+  return useLiveQuery(async () => {
+    if (!schoolId) return [];
+    const students = await db.students_local.where({ school_id: schoolId }).toArray();
+    const classes = await db.classes.where({ school_id: schoolId }).toArray();
+    const classMap = new Map(classes.map(cls => [cls.id, cls.name]));
+
+    return students.map(student => ({
+      ...student,
+      className: student.class_id ? classMap.get(student.class_id) : 'N/A',
+    }));
+  }, [schoolId]);
 };
 
 export const useTeachers = (schoolId) => {

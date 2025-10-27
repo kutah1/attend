@@ -102,7 +102,7 @@ const TeacherCsvImport = () => {
         }
 
         // Validate required columns
-        const requiredColumns = ['student_code', 'first_name', 'last_name'];
+        const requiredColumns = ['student_code', 'first_name', 'last_name', 'class_id'];
         const missingColumns = requiredColumns.filter(col => !results.meta.fields.includes(col));
         if (missingColumns.length > 0) {
           throw new Error(`Missing required columns: ${missingColumns.join(', ')}`);
@@ -117,7 +117,8 @@ const TeacherCsvImport = () => {
           raw_data_json: JSON.stringify(results.data),
           status: 'pending_sync',
           error_details: null,
-          created_by: user.teacher_code
+          created_by: user.teacher_code,
+          created_by_role: user.role // Add user role
         });
 
         toast.success('CSV uploaded and staged for approval!');

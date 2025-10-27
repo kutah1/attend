@@ -259,7 +259,11 @@ class SyncService {
 
     for (const imp of stagedImports) {
       try {
-        const { data, error } = await supabase.functions.invoke('process-staged-import', {
+
+        const functionToInvoke = imp.created_by_role === 'headteacher'
+               ? 'process-headteacher-staged-import'
+              : 'process-teacher-staged-import';
+        const { data, error } = await supabase.functions.invoke(functionToInvoke, {
           body: {
             importId: imp.id,
             schoolId: imp.school_id,

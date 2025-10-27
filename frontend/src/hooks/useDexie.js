@@ -59,7 +59,7 @@ export const useDocuments = (schoolId) => {
 
 export const useOfflineChanges = (tableName) => {
   return useLiveQuery(
-    () => db.offline_queue
+    () => db.sync_queue
       .where('table_name')
       .equals(tableName)
       .toArray(),

@@ -1,4 +1,7 @@
 student_code,first_name,last_name,class_id
-STU001,Alice,Smith,a1b2c3d4-e5f6-7890-1234-567890abcdef
-STU002,Bob,Johnson,a1b2c3d4-e5f6-7890-1234-567890abcdef
-STU003,Charlie,Brown,
+S001,Alice,Smith,class_uuid_1
+S002,Bob,Johnson,class_uuid_2
+S003,Charlie,Brown,INVALID_CLASS_ID
+S004,Diana,Prince,
+S005,Eve,Adams,class_uuid_1
+S006,Frank,White,class_uuid_3

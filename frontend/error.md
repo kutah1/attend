@@ -1,6 +1,1 @@
-Headteacher.jsx:253 Error staging CSV data: TypeError: Cannot read properties of null (reading 'id')
-    at handleImportData (Headteacher.jsx:249:26)
-    at onImport (Headteacher.jsx:783:29)
-    at handleImport (CSVImporter.jsx:39:5)
-
-﻿
+Students imported with warnings: Row 2: Invalid class_id 'class_uuid_1'. Setting to null.; Row 3: Invalid class_id 'class_uuid_2'. Setting to null.; Row 4: Invalid class_id 'INVALID_CLASS_ID'. Setting to null.; Row 6: Invalid class_id 'class_uuid_1'. Setting to null.; Row 7: Invalid class_id 'class_uuid_3'. Setting to null. ui error for student import was triggered it wa like creamy in color 

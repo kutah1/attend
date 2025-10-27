@@ -15,64 +15,27 @@ import {
 } from '@mui/material';
 import { toast } from 'sonner';
 import { db } from '../../../db';
-import { supabase } from '../../../utils/supabaseClient';
+// import { supabase } from '../../../utils/supabaseClient'; // No longer directly querying supabase for staged imports
 import useAuthStore from '../../../stores/authStore';
+import { useStagedImports } from '../../../hooks/useDexie';
 
 const PendingApprovalsTab = () => {
   const { schoolId } = useAuthStore();
-  const [pendingImports, setPendingImports] = useState([]);
+  const stagedImports = useStagedImports(schoolId);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [processingIds, setProcessingIds] = useState(new Set());
 
-  // Fetch pending imports from local DB
-  const fetchPendingImports = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const { data, error: fetchError } = await supabase
-        .from('students_cloud')
-        .select('*')
-        .eq('school_id', schoolId)
-        .eq('status', 'pending_approval');
-
-      if (fetchError) throw fetchError;
-
-      // For display, we might want to re-associate PII from local import_staging_local
-      // This requires fetching corresponding import_staging_local records
-      const pendingStudentsWithPII = await Promise.all(data.map(async (cloudStudent) => {
-        const importRecord = await db.import_staging_local
-          .where('school_id').equals(cloudStudent.school_id)
-          .and(imp => {
-            const parsedData = JSON.parse(imp.raw_data_json);
-            return parsedData.some(s => s.student_code === cloudStudent.student_code);
-          })
-          .first();
-
-        let pii = {};
-        if (importRecord) {
-          const parsedData = JSON.parse(importRecord.raw_data_json);
-          const matchingStudent = parsedData.find(s => s.student_code === cloudStudent.student_code);
-          if (matchingStudent) {
-            pii = { first_name: matchingStudent.first_name, last_name: matchingStudent.last_name };
-          }
-        }
-        return { ...cloudStudent, ...pii, import_staging_id: importRecord?.id };
-      }));
-
-      setPendingImports(pendingStudentsWithPII);
-    } catch (err) {
-      console.error('Error fetching pending imports:', err);
-      setError('Failed to load pending imports.');
-      toast.error('Failed to load pending imports.');
-    } finally {
+  useEffect(() => {
+    if (stagedImports !== undefined) {
       setLoading(false);
     }
-  };
+  }, [stagedImports]);
 
-  useEffect(() => {
-    if (schoolId) fetchPendingImports();
-  }, [schoolId]);
+  // Filter staged imports to show only those awaiting approval from non-Headteacher roles
+  const pendingImports = stagedImports?.filter(item =>
+    (item.status === 'draft' || item.status === 'pending_sync') && item.created_by_role !== 'headteacher'
+  ) || [];
 
   const setProcessing = (id, isProcessing) => {
     setProcessingIds((prev) => {
@@ -83,45 +46,29 @@ const PendingApprovalsTab = () => {
     });
   };
 
-  const handleApprove = async (studentId, importStagingId) => {
-    setProcessing(studentId, true);
+  const handleApprove = async (importId) => {
+    setProcessing(importId, true);
     try {
-      const { error: updateError } = await supabase
-        .from('students_cloud')
-        .update({ status: 'enrolled' })
-        .eq('id', studentId);
-
-      if (updateError) throw new Error(updateError.message);
-
-      if (importStagingId) {
-        await db.import_staging_local.update(importStagingId, { status: 'complete' });
-      }
-      toast.success('Student approved successfully!');
-      fetchPendingImports();
+      await db.import_staging_local.update(importId, { status: 'pending_sync' });
+      toast.success('Import approved and queued for sync!');
     } catch (err) {
-      console.error('Error approving student:', err);
-      toast.error(`Failed to approve student: ${err.message}`);
+      console.error('Error approving import:', err);
+      toast.error(`Failed to approve import: ${err.message}`);
     } finally {
-      setProcessing(studentId, false);
+      setProcessing(importId, false);
     }
   };
 
-  const handleReject = async (studentId, importStagingId) => {
-    setProcessing(studentId, true);
+  const handleReject = async (importId) => {
+    setProcessing(importId, true);
     try {
-      const { error: deleteError } = await supabase.from('students_cloud').delete().eq('id', studentId);
-      if (deleteError) throw new Error(deleteError.message);
-
-      if (importStagingId) {
-        await db.import_staging_local.update(importStagingId, { status: 'rejected' });
-      }
-      toast.info('Student rejected.');
-      fetchPendingImports();
+      await db.import_staging_local.update(importId, { status: 'rejected' });
+      toast.info('Import rejected.');
     } catch (err) {
-      console.error('Error rejecting student:', err);
-      toast.error(`Failed to reject student: ${err.message}`);
+      console.error('Error rejecting import:', err);
+      toast.error(`Failed to reject import: ${err.message}`);
     } finally {
-      setProcessing(studentId, false);
+      setProcessing(importId, false);
     }
   };
 
@@ -187,7 +134,7 @@ const PendingApprovalsTab = () => {
                           color="success"
                           size="small"
                           disabled={isProcessing}
-                          onClick={() => handleApprove(item.id, item.import_staging_id)}
+                          onClick={() => handleApprove(item.id)}
                         >
                           Approve
                         </Button>
@@ -196,7 +143,7 @@ const PendingApprovalsTab = () => {
                           color="error"
                           size="small"
                           disabled={isProcessing}
-                          onClick={() => handleReject(item.id, item.import_staging_id)}
+                          onClick={() => handleReject(item.id)}
                         >
                           Reject
                         </Button>

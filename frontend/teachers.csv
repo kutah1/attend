@@ -1,3 +1,4 @@
 teacher_code,first_name,last_name,email,role
-TCH001,David,Lee,david.lee@example.com,teacher
-TCH002,Eve,Davis,eve.davis@example.com,teacher
+T001,John,Doe,john.doe@example.com,teacher
+T002,Jane,Smith,jane.smith@example.com,teacher
+T003,Peter,Jones,peter.jones@example.com,headteacher

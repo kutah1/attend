@@ -38,23 +38,31 @@ class SyncService {
   /**
    * Main sync function that orchestrates all sync operations
    */
-  async syncAll() {
+  async syncAll(schoolId) {
+    if (!this.isOnline || this.isSyncing) return;
+    this.isSyncing = true;
+
     try {
       syncStatus.next({ status: 'syncing', progress: 0, error: null });
 
-      // Process any queued items first
-      await this.processQueue();
+      // 1. PULL latest changes from the server first
+      await this.pullAllTables(schoolId);
+      syncStatus.next({ status: 'syncing', progress: 25, error: null });
 
-      // Perform regular sync
+      // 2. PUSH local changes to the server
+      await this.processQueue();
+      syncStatus.next({ status: 'syncing', progress: 50, error: null });
+
       await Promise.all([
         this.syncStudents(),
         this.syncTeachers(),
         this.syncAttendance(),
-        this.syncClasses(),
-        this.syncStagedImports()
+        this.syncStagedImports(),
       ]);
+      syncStatus.next({ status: 'syncing', progress: 75, error: null });
 
-      // Clean up expired records
+
+      // 3. CLEANUP old records
       await this.cleanupExpiredRecords();
       
       syncStatus.next({ status: 'completed', progress: 100, error: null });
@@ -62,6 +70,125 @@ class SyncService {
     } catch (error) {
       syncStatus.next({ status: 'error', progress: 0, error: error.message });
       ErrorHandler.handle(error);
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+
+  async pullAllTables(schoolId) {
+    if (!schoolId) return;
+
+    const lastSyncTimes = new Map((await db.sync_meta.toArray()).map(m => [m.table_name, m.last_sync_at]));
+
+    try {
+      // Pull Classes
+      const { data: classes, error: classesError } = await supabase
+        .from('classes')
+        .select('*')
+        .eq('school_id', schoolId)
+        .gt('updated_at', lastSyncTimes.get('classes') || new Date(0).toISOString());
+      if (classesError) throw classesError;
+      if (classes.length > 0) await db.classes.bulkPut(classes);
+      await db.sync_meta.update('classes', { last_sync_at: new Date().toISOString() });
+
+      // Pull Teachers
+      const { data: cloudTeachers, error: teachersError } = await supabase
+        .from('teachers_cloud')
+        .select('*')
+        .eq('school_id', schoolId)
+        .gt('updated_at', lastSyncTimes.get('teachers_local') || new Date(0).toISOString());
+      if (teachersError) throw teachersError;
+      if (cloudTeachers && cloudTeachers.length > 0) {
+        const localTeachersMap = new Map((await db.teachers_local.where('id').anyOf(cloudTeachers.map(t => t.id)).toArray()).map(t => [t.id, t]));
+        
+        const mergedTeachers = cloudTeachers.map(cloudTeacher => {
+          const localTeacher = localTeachersMap.get(cloudTeacher.id);
+          if (localTeacher) {
+            // Merge, preserving local PII
+            return {
+              ...localTeacher, // Start with local data
+              ...cloudTeacher, // Overlay cloud data (non-PII fields)
+              // Explicitly keep local PII if cloud doesn't provide it (which it shouldn't)
+              first_name: localTeacher.first_name || cloudTeacher.first_name, 
+              last_name: localTeacher.last_name || cloudTeacher.last_name,
+              email: localTeacher.email || cloudTeacher.email,
+              needs_sync: 0, // Just pulled from server
+            };
+          } else {
+            // New teacher from cloud, PII will be populated on login
+            return { ...cloudTeacher, needs_sync: 0 };
+          }
+        });
+        await db.teachers_local.bulkPut(mergedTeachers);
+      }
+      await db.sync_meta.update('teachers_local', { last_sync_at: new Date().toISOString() });
+
+      // Pull Students
+      const { data: cloudStudents, error: studentsError } = await supabase
+        .from('students_cloud')
+        .select('*')
+        .eq('school_id', schoolId)
+        .gt('updated_at', lastSyncTimes.get('students_local') || new Date(0).toISOString());
+      if (studentsError) throw studentsError;
+      if (cloudStudents && cloudStudents.length > 0) {
+        const localStudentsMap = new Map((await db.students_local.where('id').anyOf(cloudStudents.map(s => s.id)).toArray()).map(s => [s.id, s]));
+
+        const mergedStudents = cloudStudents.map(cloudStudent => {
+          const localStudent = localStudentsMap.get(cloudStudent.id);
+          if (localStudent) {
+            // Merge, preserving local PII
+            return {
+              ...localStudent, // Start with local data
+              ...cloudStudent, // Overlay cloud data (non-PII fields)
+              // Explicitly keep local PII if cloud doesn't provide it (which it shouldn't)
+              first_name: localStudent.first_name || cloudStudent.first_name,
+              last_name: localStudent.last_name || cloudStudent.last_name,
+              needs_sync: 0,
+            };
+          } else {
+            // New student from cloud, PII will be populated from local import staging or other means
+            return { ...cloudStudent, needs_sync: 0 };
+          }
+        });
+        await db.students_local.bulkPut(mergedStudents);
+      }
+      await db.sync_meta.update('students_local', { last_sync_at: new Date().toISOString() });
+
+    } catch (error) {
+      console.error('Error pulling tables:', error);
+      throw error; // Re-throw to be caught by syncAll
+    }
+  }
+
+  async syncAttendance() {
+    try {
+      const attendanceToSync = await db.attendance
+        .where('needs_sync')
+        .equals(1)
+        .toArray();
+
+      if (attendanceToSync.length === 0) return;
+
+      // Prepare records for Supabase. Remove local-only fields.
+      const recordsForSupabase = attendanceToSync.map(record => {
+        const { needs_sync, local_updated_at, ...rest } = record;
+        return { ...rest, server_updated_at: new Date().toISOString() };
+      });
+
+      const { error } = await supabase.from('attendance').upsert(recordsForSupabase, { onConflict: 'student_code,date,school_id' });
+
+      if (error) throw error;
+
+      // Mark as synced in local DB
+      await db.attendance.bulkUpdate(attendanceToSync.map(record => ({
+        key: record.id,
+        changes: { needs_sync: 0, server_updated_at: new Date().toISOString() }
+      })));
+
+      console.log(`Synced ${attendanceToSync.length} attendance records.`);
+    } catch (error) {
+      console.error('Error syncing attendance:', error);
+      throw error;
     }
   }
 
@@ -172,8 +299,8 @@ class SyncService {
 
         if (!serverTimestamp || new Date(teacher.local_updated_at) > serverTimestamp) {
           try {
-            // Remove local-only fields before sync
-            const { needs_sync: _, ...syncData } = teacher;
+            // Remove local-only fields and PII before sync
+            const { needs_sync: _, first_name, last_name, email, ...syncData } = teacher;
 
             await supabase
               .from('teachers_cloud')

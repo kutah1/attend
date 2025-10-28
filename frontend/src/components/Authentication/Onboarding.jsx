@@ -3,6 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { supabase } from '../../utils/supabaseClient';
 import { db } from '../../db';
+import { Button } from '../ui/Button';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/Card';
+import { Input } from '../ui/Input';
+import { Label } from '../ui/Label';
 
 const steps = [
   {
@@ -23,7 +27,7 @@ const steps = [
   }
 ];
 
-export default function Onboarding() {
+const Onboarding = () => {
   const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -44,7 +48,6 @@ export default function Onboarding() {
       [name]: value
     }));
 
-    // Auto-generate slug from school name
     if (name === 'schoolName') {
       const slug = value.toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
@@ -61,7 +64,6 @@ export default function Onboarding() {
     setLoading(true);
 
     try {
-      // 1. Create the user account first
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: formData.email,
         password: formData.password,
@@ -77,7 +79,6 @@ export default function Onboarding() {
       if (authError) throw authError;
       if (!authData.user) throw new Error('User creation failed.');
 
-      // 2. Call an Edge Function to create the school and teacher records
       const { data: functionData, error: functionError } = await supabase.functions.invoke('create-school-and-teacher', {
         body: {
           schoolName: formData.schoolName,
@@ -96,9 +97,7 @@ export default function Onboarding() {
 
       const { school, teacher } = functionData;
 
-      // 3. Store in local Dexie DB
       await db.transaction('rw', db.schools, db.teachers_local, async () => {
-        // Store school in local DB
         await db.schools.add({
           id: school.id,
           slug: school.slug,
@@ -107,15 +106,14 @@ export default function Onboarding() {
           is_deleted: false,
           created_at: school.created_at,
           updated_at: school.updated_at,
-          secret_key: school.secret_key, // Ensure this is handled securely
+          secret_key: school.secret_key,
         });
 
-        // Store teacher in local DB
         await db.teachers_local.add({
           id: teacher.id,
           teacher_code: teacher.teacher_code,
           school_id: teacher.school_id,
-          first_name: formData.firstName,
+          first_name: formData.firstName, 
           last_name: formData.lastName,
           email: formData.email,
           role: 'headteacher',
@@ -143,48 +141,48 @@ export default function Onboarding() {
           <div className="space-y-4 text-center">
             <h2 className="text-2xl font-bold text-gray-900">Welcome to AttendanceApp</h2>
             <p className="text-gray-600">Let's get your school set up with digital attendance tracking</p>
-            <button 
+            <Button 
               onClick={() => setCurrentStep(1)}
-              className="w-full bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition duration-200"
+              className="w-full"
             >
               Get Started
-            </button>
+            </Button>
           </div>
         );
 
       case 1:
         return (
           <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700">School Name</label>
-              <input
+            <div className="grid gap-2">
+              <Label htmlFor="schoolName">School Name</Label>
+              <Input
+                id="schoolName"
                 type="text"
                 name="schoolName"
                 value={formData.schoolName}
                 onChange={handleInputChange}
-                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
                 required
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">School URL Identifier</label>
-              <input
+            <div className="grid gap-2">
+              <Label htmlFor="schoolSlug">School URL Identifier</Label>
+              <Input
+                id="schoolSlug"
                 type="text"
                 name="schoolSlug"
                 value={formData.schoolSlug}
                 onChange={handleInputChange}
-                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 bg-gray-50"
-                required
                 readOnly
+                className="bg-gray-50"
               />
             </div>
-            <button 
+            <Button 
               onClick={() => setCurrentStep(2)}
-              className="w-full bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition duration-200"
+              className="w-full"
               disabled={!formData.schoolName}
             >
               Continue
-            </button>
+            </Button>
           </div>
         );
 
@@ -192,91 +190,99 @@ export default function Onboarding() {
         return (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700">First Name</label>
-                <input
+              <div className="grid gap-2">
+                <Label htmlFor="firstName">First Name</Label>
+                <Input
+                  id="firstName"
                   type="text"
                   name="firstName"
                   value={formData.firstName}
                   onChange={handleInputChange}
-                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
                   required
                 />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">Last Name</label>
-                <input
+              <div className="grid gap-2">
+                <Label htmlFor="lastName">Last Name</Label>
+                <Input
+                  id="lastName"
                   type="text"
                   name="lastName"
                   value={formData.lastName}
                   onChange={handleInputChange}
-                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
                   required
                 />
               </div>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Email</label>
-              <input
+            <div className="grid gap-2">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
                 type="email"
                 name="email"
                 value={formData.email}
                 onChange={handleInputChange}
-                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
                 required
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Password</label>
-              <input
+            <div className="grid gap-2">
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
                 type="password"
                 name="password"
                 value={formData.password}
                 onChange={handleInputChange}
-                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
                 required
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Confirm Password</label>
-              <input
+            <div className="grid gap-2">
+              <Label htmlFor="confirmPassword">Confirm Password</Label>
+              <Input
+                id="confirmPassword"
                 type="password"
                 name="confirmPassword"
                 value={formData.confirmPassword}
                 onChange={handleInputChange}
-                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
                 required
               />
             </div>
-            <button 
+            <Button 
               onClick={() => setCurrentStep(3)}
-              className="w-full bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition duration-200"
+              className="w-full"
               disabled={!formData.email || !formData.password || formData.password !== formData.confirmPassword}
             >
               Continue
-            </button>
+            </Button>
           </div>
         );
 
       case 3:
         return (
           <div className="space-y-4">
-            <div className="bg-gray-50 p-4 rounded-lg">
-              <h3 className="font-medium text-gray-900">School Information</h3>
-              <p className="text-gray-600">{formData.schoolName}</p>
-              <p className="text-sm text-gray-500">URL: {formData.schoolSlug}</p>
+            <Card className="bg-gray-50 p-4">
+              <CardHeader>
+                <CardTitle>School Information</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-gray-600">{formData.schoolName}</p>
+                <p className="text-sm text-gray-500">URL: {formData.schoolSlug}</p>
+              </CardContent>
 
-              <h3 className="font-medium text-gray-900 mt-4">Administrator Account</h3>
-              <p className="text-gray-600">{formData.firstName} {formData.lastName}</p>
-              <p className="text-gray-600">{formData.email}</p>
-            </div>
-            <button 
+              <CardHeader className="mt-4">
+                <CardTitle>Administrator Account</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-gray-600">{formData.firstName} {formData.lastName}</p>
+                <p className="text-gray-600">{formData.email}</p>
+              </CardContent>
+            </Card>
+            <Button 
               onClick={handleSubmit}
-              className="w-full bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition duration-200"
+              className="w-full"
               disabled={loading}
             >
               {loading ? 'Setting up...' : 'Complete Setup'}
-            </button>
+            </Button>
           </div>
         );
 
@@ -288,18 +294,14 @@ export default function Onboarding() {
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
+        <Card className="py-8 px-4 shadow sm:rounded-lg sm:px-10">
           {/* Progress Indicator */}
           <div className="mb-8">
             <div className="flex justify-between items-center">
               {steps.map((step, index) => (
                 <div key={index} className="flex flex-col items-center">
                   <div 
-                    className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${
-                      index <= currentStep 
-                        ? 'border-green-600 text-green-600' 
-                        : 'border-gray-300 text-gray-300'
-                    }`}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${index <= currentStep ? 'border-green-600 text-green-600' : 'border-gray-300 text-gray-300'}`}
                   >
                     {index + 1}
                   </div>
@@ -315,8 +317,10 @@ export default function Onboarding() {
 
           {/* Step Content */}
           {renderStep()}
-        </div>
+        </Card>
       </div>
     </div>
   );
 }
+
+export default Onboarding;

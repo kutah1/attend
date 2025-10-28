@@ -12,152 +12,186 @@ import {
   TableHead,
   TableRow,
   Alert,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  TextField,
+  Select,
+  MenuItem,
+  FormControl,
+  InputLabel,
 } from '@mui/material';
 import { toast } from 'sonner';
-import { db } from '../../../db';
-// import { supabase } from '../../../utils/supabaseClient'; // No longer directly querying supabase for staged imports
+import { supabase } from '../../../utils/supabaseClient';
 import useAuthStore from '../../../stores/authStore';
-import { useStagedImports } from '../../../hooks/useDexie';
+import { useTeachers } from '../../../hooks/useDexie';
 
-const PendingApprovalsTab = () => {
+const PendingApprovalsTab = ({ classes = [] }) => {
   const { schoolId } = useAuthStore();
-  const stagedImports = useStagedImports(schoolId);
+  const allTeachers = useTeachers(schoolId);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [processingIds, setProcessingIds] = useState(new Set());
+  const [editingTeacher, setEditingTeacher] = useState(null);
 
   useEffect(() => {
-    if (stagedImports !== undefined) {
+    if (allTeachers !== undefined) {
       setLoading(false);
     }
-  }, [stagedImports]);
+  }, [allTeachers]);
 
-  // Filter staged imports to show only those awaiting approval from non-Headteacher roles
-  const pendingImports = stagedImports?.filter(item =>
-    (item.status === 'draft' || item.status === 'pending_sync') && item.created_by_role !== 'headteacher'
-  ) || [];
+  const pendingTeachers = allTeachers?.filter(teacher => !teacher.approved) || [];
 
-  const setProcessing = (id, isProcessing) => {
-    setProcessingIds((prev) => {
-      const updated = new Set(prev);
-      if (isProcessing) updated.add(id);
-      else updated.delete(id);
-      return updated;
-    });
+  const handleOpenDialog = (teacher) => {
+    setEditingTeacher(teacher);
   };
 
-  const handleApprove = async (importId) => {
-    setProcessing(importId, true);
+  const handleCloseDialog = () => {
+    setEditingTeacher(null);
+  };
+
+  const handleReject = async (teacherId) => {
+    setProcessingIds(prev => new Set(prev).add(teacherId));
     try {
-      await db.import_staging_local.update(importId, { status: 'pending_sync' });
-      toast.success('Import approved and queued for sync!');
+      const { error } = await supabase.functions.invoke('reject-teacher', {
+        body: { teacher_id: teacherId },
+      });
+      if (error) throw error;
+      toast.info('Teacher rejected. The list will update after the next sync.');
+      handleCloseDialog();
     } catch (err) {
-      console.error('Error approving import:', err);
-      toast.error(`Failed to approve import: ${err.message}`);
+      toast.error(`Failed to reject teacher: ${err.message}`);
     } finally {
-      setProcessing(importId, false);
+      setProcessingIds(prev => {
+        const next = new Set(prev);
+        next.delete(teacherId);
+        return next;
+      });
     }
   };
 
-  const handleReject = async (importId) => {
-    setProcessing(importId, true);
+  const handleApprove = async (teacherId, updates) => {
+    setProcessingIds(prev => new Set(prev).add(teacherId));
     try {
-      await db.import_staging_local.update(importId, { status: 'rejected' });
-      toast.info('Import rejected.');
+      const { error } = await supabase.functions.invoke('approve-teacher', {
+        body: { teacher_id: teacherId, updates },
+      });
+      if (error) throw error;
+      toast.success('Teacher approved! The list will update after the next sync.');
+      handleCloseDialog();
     } catch (err) {
-      console.error('Error rejecting import:', err);
-      toast.error(`Failed to reject import: ${err.message}`);
+      toast.error(`Failed to approve teacher: ${err.message}`);
     } finally {
-      setProcessing(importId, false);
+      setProcessingIds(prev => {
+        const next = new Set(prev);
+        next.delete(teacherId);
+        return next;
+      });
     }
   };
 
   if (loading) {
-    return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
-        <CircularProgress />
-      </Box>
-    );
-  }
-
-  if (error) {
-    return <Alert severity="error" sx={{ mt: 4 }}>{error}</Alert>;
+    return <CircularProgress />;
   }
 
   return (
     <Paper sx={{ p: 4, borderRadius: 3, boxShadow: 3 }}>
       <Typography variant="h5" fontWeight="bold" gutterBottom>
-        Pending Student Approvals
+        Pending Teacher Approvals
       </Typography>
 
-      {pendingImports.length === 0 ? (
-        <Typography color="textSecondary">
-          No pending student imports requiring approval.
-        </Typography>
+      {pendingTeachers.length === 0 ? (
+        <Typography color="textSecondary">No pending teacher registrations.</Typography>
       ) : (
-        <TableContainer sx={{ borderRadius: 2, overflow: 'hidden', minWidth: 600 }}>
+        <TableContainer>
           <Table>
             <TableHead>
               <TableRow sx={{ backgroundColor: '#f9fafb' }}>
-                <TableCell>Import ID</TableCell>
-                <TableCell>Uploaded By</TableCell>
-                <TableCell>Upload Date</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell>Raw Data (Preview)</TableCell>
-                <TableCell>Actions</TableCell>
+                <TableCell>Name</TableCell>
+                <TableCell>Email</TableCell>
+                <TableCell>Registration Date</TableCell>
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {pendingImports.map((item) => {
-                let preview = '';
-                try {
-                  preview = JSON.stringify(JSON.parse(item.raw_data_json), null, 2);
-                } catch {
-                  preview = '[Invalid JSON data]';
-                }
-
-                const isProcessing = processingIds.has(item.id);
-
-                return (
-                  <TableRow key={item.id} hover>
-                    <TableCell>{item.id.slice(0, 8)}...</TableCell>
-                    <TableCell>{item.created_by || 'Unknown'}</TableCell>
-                    <TableCell>{new Date(item.upload_timestamp).toLocaleDateString()}</TableCell>
-                    <TableCell>{item.status}</TableCell>
-                    <TableCell>
-                      <pre style={{ fontSize: 12, maxHeight: 80, overflow: 'auto' }}>{preview}</pre>
-                    </TableCell>
-                    <TableCell>
-                      <Box sx={{ display: 'flex', gap: 1 }}>
-                        <Button
-                          variant="contained"
-                          color="success"
-                          size="small"
-                          disabled={isProcessing}
-                          onClick={() => handleApprove(item.id)}
-                        >
-                          Approve
-                        </Button>
-                        <Button
-                          variant="outlined"
-                          color="error"
-                          size="small"
-                          disabled={isProcessing}
-                          onClick={() => handleReject(item.id)}
-                        >
-                          Reject
-                        </Button>
-                      </Box>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
+              {pendingTeachers.map((teacher) => (
+                <TableRow key={teacher.id} hover>
+                  <TableCell>{`${teacher.first_name || ''} ${teacher.last_name || ''}`}</TableCell>
+                  <TableCell>{teacher.email}</TableCell>
+                  <TableCell>{new Date(teacher.created_at).toLocaleDateString()}</TableCell>
+                  <TableCell align="right">
+                    <Button
+                      variant="contained"
+                      size="small"
+                      onClick={() => handleOpenDialog(teacher)}
+                      disabled={processingIds.has(teacher.id)}
+                    >
+                      Review & Approve
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
         </TableContainer>
       )}
+
+      {editingTeacher && (
+        <EditApprovalDialog
+          open={!!editingTeacher}
+          onClose={handleCloseDialog}
+          teacher={editingTeacher}
+          classes={classes}
+          onApprove={handleApprove}
+          onReject={handleReject}
+          isProcessing={processingIds.has(editingTeacher.id)}
+        />
+      )}
     </Paper>
   );
 };
+
+// Sub-component for the dialog
+function EditApprovalDialog({ open, onClose, teacher, classes, onApprove, onReject, isProcessing }) {
+  const [department, setDepartment] = useState(teacher.department || '');
+
+  const handleSubmit = () => {
+    const updates = {};
+    if (department) updates.department = department;
+    onApprove(teacher.id, updates);
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Review Teacher: {teacher.first_name} {teacher.last_name}</DialogTitle>
+      <DialogContent dividers>
+        <Box component="form" sx={{ display: 'flex', flexDirection: 'column', gap: 3, pt: 1 }}>
+          <TextField
+            label="Email"
+            value={teacher.email}
+            InputProps={{ readOnly: true }}
+            variant="filled"
+          />
+          <TextField
+            label="Department"
+            value={department}
+            onChange={(e) => setDepartment(e.target.value)}
+            fullWidth
+          />
+        </Box>
+      </DialogContent>
+      <DialogActions sx={{ p: '16px 24px' }}>
+        <Button onClick={() => onReject(teacher.id)} color="error" disabled={isProcessing}>
+          Reject
+        </Button>
+        <Box sx={{ flex: '1 1 auto' }} />
+        <Button onClick={onClose} disabled={isProcessing}>Cancel</Button>
+        <Button onClick={handleSubmit} variant="contained" color="success" disabled={isProcessing}>
+          {isProcessing ? <CircularProgress size={24} /> : 'Save & Approve'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
 
 export default PendingApprovalsTab;

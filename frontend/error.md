@@ -1,1 +1,5 @@
-Students imported with warnings: Row 2: Invalid class_id 'class_uuid_1'. Setting to null.; Row 3: Invalid class_id 'class_uuid_2'. Setting to null.; Row 4: Invalid class_id 'INVALID_CLASS_ID'. Setting to null.; Row 6: Invalid class_id 'class_uuid_1'. Setting to null.; Row 7: Invalid class_id 'class_uuid_3'. Setting to null. ui error for student import was triggered it wa like creamy in color 
+ClassTab.jsx:49 Error adding class: 
+{code: '42501', details: null, hint: null, message: 'new row violates row-level security policy for table "classes"'}
+
+﻿
+

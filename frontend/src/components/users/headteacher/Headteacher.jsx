@@ -45,6 +45,7 @@ import { exportToCsv } from '../../../utils/exportUtils';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import useAuthStore from '../../../stores/authStore';
 import { useStudents, useTeachers, useClasses, useAttendance } from '../../../hooks/useDexie';
+import { syncService } from '../../../services/syncService';
 import PendingApprovalsTab from './PendingApprovalsTab';
 import CSVImporter from '../../shared/CSVImporter';
 
@@ -60,6 +61,13 @@ function TabPanel({ children, value, index }) {
 const Headteacher = () => {
   const navigate = useNavigate();
   const { user, logout: authLogout, schoolId } = useAuthStore();
+
+  // Effect to trigger sync on component mount and when schoolId changes
+  useEffect(() => {
+    if (schoolId) {
+      syncService.syncAll(schoolId);
+    }
+  }, [schoolId]);
 
   const [activeTab, setActiveTab] = useState(0);
   const [editDialog, setEditDialog] = useState({ open: false, type: '', data: null });
@@ -81,6 +89,9 @@ const Headteacher = () => {
   const teachers = useTeachers(schoolId) || [];
   const classes = useClasses(schoolId) || [];
 
+  // Create a mapping from class ID to class name for easy lookup
+  const classMap = new Map(classes.map(c => [c.id, c.name]));
+
   const handleProfileMenuClick = (event) => setProfileMenu(event.currentTarget);
   const handleProfileMenuClose = () => setProfileMenu(null);
 
@@ -97,7 +108,13 @@ const Headteacher = () => {
     setSearchQuery('');
   };
 
-  const filteredStudents = students.filter(student =>
+  const filteredStudents = students
+    .map(student => ({
+      ...student,
+      // Add the className property by looking it up in the map
+      className: classMap.get(student.class_id) || 'Unassigned',
+    }))
+    .filter(student =>
     (student.first_name && student.first_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
     (student.last_name && student.last_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
     (student.className && student.className.toLowerCase().includes(searchQuery.toLowerCase())) ||
@@ -105,8 +122,8 @@ const Headteacher = () => {
   );
 
   const filteredTeachers = teachers.filter(teacher =>
-    (teacher.first_name && teacher.first_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-    (teacher.last_name && teacher.last_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    ((teacher.first_name || '').toLowerCase().includes(searchQuery.toLowerCase())) ||
+    ((teacher.last_name || '').toLowerCase().includes(searchQuery.toLowerCase())) ||
     (teacher.email && teacher.email.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
@@ -344,96 +361,29 @@ const Headteacher = () => {
 
       const timestamp = new Date().toISOString();
 
-      if (user.role === 'headteacher') {
-        // Headteacher direct import
-        if (dataType === 'student') {
-          for (const studentData of mappedData) {
-            const existingStudent = await db.students_local.where('student_code').equals(studentData.student_code).first();
-            if (existingStudent) {
-              await db.students_local.update(existingStudent.id, {
-                first_name: studentData.first_name,
-                last_name: studentData.last_name,
-                class_id: studentData.class_id,
-                status: studentData.status,
-                local_updated_at: timestamp,
-                needs_sync: 1,
-              });
-            } else {
-              await db.students_local.add({
-                id: crypto.randomUUID(),
-                school_id: schoolId,
-                student_code: studentData.student_code,
-                first_name: studentData.first_name,
-                last_name: studentData.last_name,
-                class_id: studentData.class_id,
-                status: studentData.status,
-                is_deleted: 0,
-                enrolled_at: timestamp,
-                created_at: timestamp,
-                local_updated_at: timestamp,
-                needs_sync: 1,
-              });
-            }
-          }
-          if (importErrors.length > 0) {
-            toast.warning(`Students imported with warnings: ${importErrors.join('; ')}`);
-          } else {
-            toast.success('Students imported directly by Headteacher.');
-          }
-        } else if (dataType === 'teacher') {
-          for (const teacherData of mappedData) {
-            const existingTeacher = await db.teachers_local.where('teacher_code').equals(teacherData.teacher_code).first();
-            if (existingTeacher) {
-              await db.teachers_local.update(existingTeacher.id, {
-                first_name: teacherData.first_name,
-                last_name: teacherData.last_name,
-                email: teacherData.email,
-                role: teacherData.role,
-                approved: teacherData.approved,
-                local_updated_at: timestamp,
-                needs_sync: 1,
-              });
-            } else {
-              await db.teachers_local.add({
-                id: crypto.randomUUID(),
-                school_id: schoolId,
-                teacher_code: teacherData.teacher_code,
-                first_name: teacherData.first_name,
-                last_name: teacherData.last_name,
-                email: teacherData.email,
-                role: teacherData.role,
-                approved: teacherData.approved,
-                is_deleted: 0,
-                created_at: timestamp,
-                local_updated_at: timestamp,
-                needs_sync: 1,
-              });
-            }
-          }
-          toast.success('Teachers imported directly by Headteacher.');
-        }
-      } else {
-        // Regular teacher import (goes to staging for Headteacher approval)
-        const importId = crypto.randomUUID();
-        const status = importErrors.length > 0 ? 'error' : 'draft';
-        const error_details = importErrors.length > 0 ? importErrors.join('; ') : null;
+      // For both headteacher and teacher, data is now staged locally.
+      // The headteacher's import is set to 'pending_sync' to be processed immediately by the cloud.
+      // A regular teacher's import would be set to 'draft' for the headteacher to approve first.
+      const importId = crypto.randomUUID();
+      const status = user.role === 'headteacher' ? 'pending_sync' : 'draft';
+      const error_details = importErrors.length > 0 ? importErrors.join('; ') : null;
 
-        await db.import_staging_local.add({
-          id: importId,
-          school_id: schoolId,
-          upload_timestamp: timestamp,
-          data_type: dataType,
-          raw_data_json: JSON.stringify(mappedData),
-          status: status,
-          error_details: error_details,
-          created_by: user.id,
-          created_by_role: user.role,
-        });
-        if (status === 'error') {
-          toast.error(`CSV data for ${dataType} staged with errors: ${error_details}`);
-        } else {
-          toast.success(`CSV data for ${dataType} staged for import.`);
-        }
+      await db.import_staging_local.add({
+        id: importId,
+        school_id: schoolId,
+        upload_timestamp: timestamp,
+        data_type: dataType,
+        raw_data_json: JSON.stringify(mappedData),
+        status: status,
+        error_details: error_details,
+        created_by: user.id, // Assumes user object has an id property
+        created_by_role: user.role,
+      });
+
+      if (importErrors.length > 0) {
+        toast.warning(`CSV data for ${dataType} staged with validation warnings. It will be synced for processing.`);
+      } else {
+        toast.success(`CSV data for ${dataType} staged and queued for server processing.`);
       }
     } catch (error) {
       console.error('Error processing CSV data:', error);
@@ -495,13 +445,13 @@ const Headteacher = () => {
 
       if (type === 'student') {
         await db.students_local.update(id, {
-          is_deleted: 1,
+          is_deleted: true,
           local_updated_at: timestamp,
           needs_sync: 1,
         });
       } else {
         await db.teachers_local.update(id, {
-          is_deleted: 1,
+          is_deleted: true,
           local_updated_at: timestamp,
           needs_sync: 1,
         });
@@ -580,7 +530,7 @@ return (
         <Tab label="Students" />
         <Tab label="Teachers" />
         <Tab label="Attendance Reports" />
-        <Tab label="Staging" />
+        <Tab label="Approvals" />
       </Tabs>
     </Box>
 
@@ -840,9 +790,9 @@ return (
         </Paper>
       </TabPanel>
 
-      {/* Staging */}
+      {/* Approvals */} 
       <TabPanel value={activeTab} index={3}>
-        <PendingApprovalsTab />
+        <PendingApprovalsTab classes={classes} />
       </TabPanel>
     </div>
 

@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import Login from './components/Authentication/Login';
-import Signup from './components/Authentication/Signup';
 import Onboarding from './components/Authentication/Onboarding';
-import Headteacher from './components/users/headteacher/Headteacher.jsx';
-import Teacher from './components/users/teacher/Teacher.jsx';
+import RoleSelection from './components/Authentication/RoleSelection';
+import TeacherOnboarding from './components/Authentication/TeacherOnboarding';
+import AuthObserver from './components/Authentication/AuthObserver';
+import HeadteacherDashboard from './components/users/headteacher/HeadteacherDashboard';
+import TeacherDashboard from './components/users/teacher/TeacherDashboard';
 import NetworkStatus from './components/shared/NetworkStatus';
 import { ProtectedRoute, PublicRoute } from './components/Authentication/ProtectedRoute';
 import { checkDatabaseState, cleanExpiredRecords } from './utils/dbChecker';
@@ -49,17 +51,26 @@ const App = () => {
     <BrowserRouter>
       <Toaster position="top-center" richColors />
       <NetworkStatus />
+      <AuthObserver />
       <Routes>
         {/* Public Routes */}
         <Route 
           path="/" 
           element={
             dbState === 'empty' ? (
-              <Navigate to="/onboarding" replace />
+              <Navigate to="/role-selection" replace />
             ) : (
               <Navigate to="/login" replace />
             )
           } 
+        />
+        <Route
+          path="/role-selection"
+          element={
+            <PublicRoute>
+              <RoleSelection />
+            </PublicRoute>
+          }
         />
         <Route
           path="/onboarding"
@@ -78,18 +89,19 @@ const App = () => {
           }
         />
         <Route
-          path="/signup"
+          path="/teacher-signup"
           element={
             <PublicRoute>
-              <Signup />
+              <TeacherOnboarding />
             </PublicRoute>
           }
-        />        {/* Protected Routes */}
+        />
+        {/* Protected Routes */}
         <Route 
           path="/headteacher/*" 
           element={
             <ProtectedRoute allowedRoles={['headteacher']}>
-              <Headteacher />
+              <HeadteacherDashboard />
             </ProtectedRoute>
           } 
         />
@@ -97,7 +109,7 @@ const App = () => {
           path="/teacher/*" 
           element={
             <ProtectedRoute allowedRoles={['teacher']}>
-              <Teacher />
+              <TeacherDashboard />
             </ProtectedRoute>
           } 
         />

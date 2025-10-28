@@ -31,9 +31,8 @@ const Login = () => {
       const user = await login(formData.email, formData.password);
       
       if (user) {
-        toast.success('Logged in successfully');
-        const redirectTo = user.role === 'headteacher' ? '/headteacher' : '/teacher';
-        navigate(location.state?.from?.pathname || redirectTo, { replace: true });
+        toast.success('Logged in successfully. Redirecting...');
+        // The redirection logic is now handled by a dedicated component that observes auth state.
       }
     } catch (error) {
       toast.error(error.message || 'Failed to login');
@@ -121,7 +120,7 @@ const Login = () => {
 
           <div className="text-center text-sm">
             Don't have an account?{' '}
-            <Link to="/signup" className="text-[#0cff41] font-semibold hover:text-[#0bdf39]">
+            <Link to="/role-selection" className="text-[#0cff41] font-semibold hover:text-[#0bdf39]">
               Sign Up
             </Link>
           </div>

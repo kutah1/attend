@@ -1,3 +1,0 @@
--- This migration file contains PostgreSQL-specific Row-Level Security policies.
--- SQLite does not support RLS, so this file will be a no-op for SQLite migrations.
--- RLS functionality for SQLite must be implemented in the application layer.

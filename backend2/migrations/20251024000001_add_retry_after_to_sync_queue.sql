@@ -1,1 +1,0 @@
-ALTER TABLE sync_queue ADD COLUMN retry_after TEXT;

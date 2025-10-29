@@ -16,12 +16,15 @@ import { Label } from '../../ui/Label';
 import * as Dialog from '@radix-ui/react-dialog';
 import { toast } from 'sonner';
 import { supabase } from '../../../utils/supabaseClient';
+import SmartCSVImporter from '../../shared/SmartCSVImporter';
+import { syncService } from '../../../services/syncService';
 
 const ClassTab = () => {
   const { schoolId } = useAuthStore();
   const classes = useClasses(schoolId) || [];
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false); // New state for import modal
   const [newClassName, setNewClassName] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -53,6 +56,11 @@ const ClassTab = () => {
     }
   };
 
+  const handleImportSuccess = () => {
+    // Trigger a sync after successful import to pull new data
+    syncService.syncAll(schoolId);
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -68,37 +76,47 @@ const ClassTab = () => {
             onChange={(e) => setSearchQuery(e.target.value)}
             className="max-w-sm"
           />
-          <Button onClick={() => setIsAddModalOpen(true)}>Add Class</Button>
+          <div className="space-x-2">
+            <Button onClick={() => setIsImportModalOpen(true)} variant="outline">Import Classes</Button>
+            <Button onClick={() => setIsAddModalOpen(true)}>Add Class</Button>
+          </div>
         </div>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Class Name</TableHead>
-              <TableHead>Students</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filteredClasses.length > 0 ? (
-              filteredClasses.map((cls) => (
-                <TableRow key={cls.id}>
-                  <TableCell className="font-medium">{cls.name}</TableCell>
-                  <TableCell>0</TableCell>{/* Placeholder for student count */}
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="sm">Edit</Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={3} className="text-center">
-                  No classes found.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </CardContent>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Class Name</TableHead>
+                        <TableHead>Grade</TableHead>
+                        <TableHead>Section</TableHead>
+                        <TableHead>Room</TableHead>
+                        <TableHead>Schedule</TableHead>
+                        <TableHead>Students</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredClasses.length > 0 ? (
+                        filteredClasses.map((cls) => (
+                          <TableRow key={cls.id}>
+                            <TableCell className="font-medium">{cls.name}</TableCell>
+                            <TableCell>{cls.grade || 'N/A'}</TableCell>
+                            <TableCell>{cls.section || 'N/A'}</TableCell>
+                            <TableCell>{cls.room || 'N/A'}</TableCell>
+                            <TableCell>{cls.schedule || 'N/A'}</TableCell>
+                            <TableCell>0</TableCell>{/* Placeholder for student count */}
+                            <TableCell className="text-right">
+                              <Button variant="ghost" size="sm">Edit</Button>
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      ) : (
+                        <TableRow>
+                          <TableCell colSpan={7} className="text-center">
+                            No classes found.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>      </CardContent>
 
       <Dialog.Root open={isAddModalOpen} onOpenChange={setIsAddModalOpen}>
         <Dialog.Portal>
@@ -136,6 +154,13 @@ const ClassTab = () => {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <SmartCSVImporter
+        open={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        dataType="class"
+        onImportSuccess={handleImportSuccess}
+      />
     </Card>
   );
 };

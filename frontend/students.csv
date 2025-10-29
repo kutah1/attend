@@ -1,7 +1,5 @@
-student_code,first_name,last_name,class_id
-S001,Alice,Smith,class_uuid_1
-S002,Bob,Johnson,class_uuid_2
-S003,Charlie,Brown,INVALID_CLASS_ID
-S004,Diana,Prince,
-S005,Eve,Adams,class_uuid_1
-S006,Frank,White,class_uuid_3
+"student_code","first_name","last_name","class_name"
+"STD001","Emma","Watson","Math 101"
+"STD002","Daniel","Radcliffe","Science 202"
+"STD003","Rupert","Grint","Math 101"
+"STD004","Tom","Felton","English Lit"

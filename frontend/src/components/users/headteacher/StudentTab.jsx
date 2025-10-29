@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useStudents } from '../../../hooks/useDexie';
+import { useStudents, useClasses } from '../../../hooks/useDexie';
 import useAuthStore from '../../../stores/authStore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -12,17 +12,28 @@ import {
   TableCell,
 } from '../../../components/ui/Table';
 import SmartCSVImporter from '../../shared/SmartCSVImporter';
+import { syncService } from '../../../services/syncService';
 
 const StudentTab = () => {
   const { schoolId } = useAuthStore();
   const students = useStudents(schoolId) || [];
+  const classes = useClasses(schoolId) || []; // Fetch classes data
   const [searchQuery, setSearchQuery] = useState('');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
-  const filteredStudents = students.filter(student =>
+  // Create a map for efficient class_id to className lookup
+  const classMap = new Map(classes.map(cls => [cls.id, cls.name]));
+
+  const studentsWithClassNames = students.map(student => ({
+    ...student,
+    className: student.class_id ? classMap.get(student.class_id) || 'N/A' : 'N/A',
+  }));
+
+  const filteredStudents = studentsWithClassNames.filter(student =>
     (student.first_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
     (student.last_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (student.student_code || '').toLowerCase().includes(searchQuery.toLowerCase())
+    (student.student_code || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (student.className || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const handleImportSuccess = () => {

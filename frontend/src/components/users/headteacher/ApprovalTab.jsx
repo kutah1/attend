@@ -1,19 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import {
-  Box,
-  Typography,
-  Button,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  TextField,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  CircularProgress,
-} from '@mui/material'; // MUI components will be replaced incrementally
 import { toast } from 'sonner';
 import { supabase } from '../../../utils/supabaseClient';
 import useAuthStore from '../../../stores/authStore';
@@ -27,6 +12,11 @@ import {
   TableRow,
   TableCell,
 } from '../../../components/ui/Table';
+import { Button } from '../../../components/ui/Button';
+import { Input } from '../../../components/ui/Input';
+import { Label } from '../../../components/ui/Label';
+import * as Dialog from '@radix-ui/react-dialog';
+import { Loader2 } from 'lucide-react'; // For loading spinner
 
 const ApprovalTab = ({ classes = [] }) => {
   const { schoolId } = useAuthStore();
@@ -92,7 +82,11 @@ const ApprovalTab = ({ classes = [] }) => {
   };
 
   if (loading) {
-    return <CircularProgress />;
+    return (
+      <div className="flex justify-center items-center h-32">
+        <Loader2 className="h-8 w-8 animate-spin text-primary-500" />
+      </div>
+    );
   }
 
   return (
@@ -107,6 +101,7 @@ const ApprovalTab = ({ classes = [] }) => {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead>Teacher Code</TableHead>
                 <TableHead>Name</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Registration Date</TableHead>
@@ -116,17 +111,18 @@ const ApprovalTab = ({ classes = [] }) => {
             <TableBody>
               {pendingTeachers.map((teacher) => (
                 <TableRow key={teacher.id}>
+                  <TableCell>{teacher.teacher_code}</TableCell>
                   <TableCell>{`${teacher.first_name || ''} ${teacher.last_name || ''}`}</TableCell>
                   <TableCell>{teacher.email}</TableCell>
                   <TableCell>{new Date(teacher.created_at).toLocaleDateString()}</TableCell>
                   <TableCell className="text-right">
                     <Button
-                      variant="contained"
-                      size="small"
+                      variant="outline"
+                      size="sm"
                       onClick={() => handleOpenDialog(teacher)}
                       disabled={processingIds.has(teacher.id)}
                     >
-                      Review & Approve
+                      {processingIds.has(teacher.id) ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Review'}
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -161,35 +157,63 @@ function EditApprovalDialog({ open, onClose, teacher, classes, onApprove, onReje
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Review Teacher: {teacher.first_name} {teacher.last_name}</DialogTitle>
-      <DialogContent dividers>
-        <Box component="form" sx={{ display: 'flex', flexDirection: 'column', gap: 3, pt: 1 }}>
-          <TextField
-            label="Email"
-            value={teacher.email}
-            InputProps={{ readOnly: true }}
-            variant="filled"
-          />
-          <TextField
-            label="Department"
-            value={department}
-            onChange={(e) => setDepartment(e.target.value)}
-            fullWidth
-          />
-        </Box>
-      </DialogContent>
-      <DialogActions sx={{ p: '16px 24px' }}>
-        <Button onClick={() => onReject(teacher.id)} color="error" disabled={isProcessing}>
-          Reject
-        </Button>
-        <Box sx={{ flex: '1 1 auto' }} />
-        <Button onClick={onClose} disabled={isProcessing}>Cancel</Button>
-        <Button onClick={handleSubmit} variant="contained" color="success" disabled={isProcessing}>
-          {isProcessing ? <CircularProgress size={24} /> : 'Save & Approve'}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <Dialog.Root open={open} onOpenChange={onClose}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="bg-black/50 data-[state=open]:animate-overlayShow fixed inset-0" />
+        <Dialog.Content className="data-[state=open]:animate-contentShow fixed top-[50%] left-[50%] max-h-[85vh] w-[90vw] max-w-[500px] translate-x-[-50%] translate-y-[-50%] rounded-[6px] bg-white p-[25px] shadow-[hsl(206_22%_7%_/_35%)_0px_10px_38px_-10px,_hsl(206_22%_7%_/_20%)_0px_10px_20px_-15px] focus:outline-none">
+          <Dialog.Title className="text-mauve12 m-0 text-[17px] font-medium">Review Teacher: {teacher.first_name} {teacher.last_name}</Dialog.Title>
+          <Dialog.Description className="text-mauve11 mt-[10px] mb-5 text-[15px] leading-normal">
+            Review the details and approve or reject this request.
+          </Dialog.Description>
+
+          <div className="space-y-4">
+            <div className="grid gap-2">
+              <Label htmlFor="teacherCode">Teacher Code</Label>
+              <Input id="teacherCode" value={teacher.teacher_code} readOnly />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="email">Email</Label>
+              <Input id="email" value={teacher.email} readOnly />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="department">Department</Label>
+              <Input
+                id="department"
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+                placeholder="Enter department"
+              />
+            </div>
+          </div>
+
+          <div className="mt-[25px] flex justify-end gap-2">
+            <Button
+              variant="destructive"
+              onClick={() => onReject(teacher.id)}
+              disabled={isProcessing}
+            >
+              {isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Reject'}
+            </Button>
+            <Button variant="outline" onClick={onClose} disabled={isProcessing}>Cancel</Button>
+            <Button
+              onClick={handleSubmit}
+              disabled={isProcessing}
+            >
+              {isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save & Approve'}
+            </Button>
+          </div>
+
+          <Dialog.Close asChild>
+            <button
+              className="text-mauve12 hover:bg-mauve4 focus:shadow-mauve7 absolute top-[10px] right-[10px] inline-flex h-[25px] w-[25px] appearance-none items-center justify-center rounded-full focus:shadow-[0_0_0_2px] focus:outline-none"
+              aria-label="Close"
+            >
+              {/* Close Icon */}
+            </button>
+          </Dialog.Close>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

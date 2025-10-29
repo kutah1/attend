@@ -99,10 +99,11 @@ class SyncService {
         .gt('updated_at', lastSyncTimes.get('teachers_local') || new Date(0).toISOString());
       if (teachersError) throw teachersError;
       if (cloudTeachers && cloudTeachers.length > 0) {
-        const localTeachersMap = new Map((await db.teachers_local.where('id').anyOf(cloudTeachers.map(t => t.id)).toArray()).map(t => [t.id, t]));
+        // Map local teachers by teacher_code for efficient lookup
+        const localTeachersMap = new Map((await db.teachers_local.where('school_id').equals(schoolId).toArray()).map(t => [t.teacher_code, t]));
         
         const mergedTeachers = cloudTeachers.map(cloudTeacher => {
-          const localTeacher = localTeachersMap.get(cloudTeacher.id);
+          const localTeacher = localTeachersMap.get(cloudTeacher.teacher_code); // Match by teacher_code
           if (localTeacher) {
             // Merge, preserving local PII
             return {
@@ -131,10 +132,11 @@ class SyncService {
         .gt('updated_at', lastSyncTimes.get('students_local') || new Date(0).toISOString());
       if (studentsError) throw studentsError;
       if (cloudStudents && cloudStudents.length > 0) {
-        const localStudentsMap = new Map((await db.students_local.where('id').anyOf(cloudStudents.map(s => s.id)).toArray()).map(s => [s.id, s]));
+        // Map local students by student_code for efficient lookup
+        const localStudentsMap = new Map((await db.students_local.where('school_id').equals(schoolId).toArray()).map(s => [s.student_code, s]));
 
         const mergedStudents = cloudStudents.map(cloudStudent => {
-          const localStudent = localStudentsMap.get(cloudStudent.id);
+          const localStudent = localStudentsMap.get(cloudStudent.student_code); // Match by student_code
           if (localStudent) {
             // Merge, preserving local PII
             return {
@@ -386,16 +388,25 @@ class SyncService {
 
     for (const imp of stagedImports) {
       try {
+        // Derive importerRole from local teachers_local table
+        const importerTeacher = await db.teachers_local.where('teacher_code').equals(imp.created_by).first();
+        const importerRole = importerTeacher?.role || 'teacher'; // Default to 'teacher' if not found
 
-        const functionToInvoke = imp.created_by_role === 'headteacher'
-               ? 'process-headteacher-staged-import'
-              : 'process-teacher-staged-import';
+        let functionToInvoke = 'process-smart-import';
+        // If Headteacher imports students, use the dedicated Edge Function
+        if (importerRole === 'headteacher' && imp.data_type === 'student') {
+          functionToInvoke = 'process-headteacher-student-import';
+        } else if (importerRole === 'headteacher' && imp.data_type === 'class') {
+          functionToInvoke = 'process-headteacher-class-import';
+        }
+
         const { data, error } = await supabase.functions.invoke(functionToInvoke, {
           body: {
             importId: imp.id,
             schoolId: imp.school_id,
             dataType: imp.data_type,
             rawDataJson: imp.raw_data_json,
+            importerRole: importerRole, // Pass the derived role
           },
         });
 

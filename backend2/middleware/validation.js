@@ -29,7 +29,7 @@ const teacherSchema = baseRecordSchema.keys({
   last_name: Joi.string().required(),
   email: Joi.string().email().required(),
   role: Joi.string(),
-  approved: Joi.boolean(),
+  approved: Joi.string().valid('0', '1'),
 });
 
 const changeSchema = Joi.object({

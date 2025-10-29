@@ -13,16 +13,9 @@ export async function up(knex) {
     await knex.schema.alterTable(table, (t) => {
       t.integer('conflict_version').notNullable().defaultTo(0);
       t.text('server_updated_at');
-      // The is_deleted column is added by separate migrations, so we check for it
-      // and add it if it doesn't exist.
+      t.text('local_updated_at');
+      t.boolean('needs_sync').notNullable().defaultTo(true);
     });
-
-    const hasIsDeleted = await knex.schema.hasColumn(table, 'is_deleted');
-    if (!hasIsDeleted) {
-        await knex.schema.alterTable(table, (t) => {
-            t.boolean('is_deleted').notNullable().defaultTo(0);
-        });
-    }
   }
 }
 

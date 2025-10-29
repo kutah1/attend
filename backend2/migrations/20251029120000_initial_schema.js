@@ -127,6 +127,7 @@ export async function up(knex) {
 }
 
 export async function down(knex) {
+  await knex.schema.dropTableIfExists('audit_logs_local');
   await knex.schema.dropTableIfExists('import_staging_local');
   await knex.schema.dropTableIfExists('document_links_local');
   await knex.schema.dropTableIfExists('documents_local');

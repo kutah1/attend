@@ -11,15 +11,13 @@ import {
   TableRow,
   TableCell,
 } from '../../../components/ui/Table';
-import SmartCSVImporter from '../../shared/SmartCSVImporter';
-import { syncService } from '../../../services/syncService';
+
 
 const StudentTab = () => {
   const { schoolId } = useAuthStore();
   const students = useStudents(schoolId) || [];
   const classes = useClasses(schoolId) || []; // Fetch classes data
   const [searchQuery, setSearchQuery] = useState('');
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   // Create a map for efficient class_id to className lookup
   const classMap = new Map(classes.map(cls => [cls.id, cls.name]));
@@ -35,11 +33,6 @@ const StudentTab = () => {
     (student.student_code || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
     (student.className || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
-
-  const handleImportSuccess = () => {
-    // Trigger a sync after successful import to pull new data
-    syncService.syncAll(schoolId);
-  };
 
   return (
     <Card>
@@ -57,7 +50,6 @@ const StudentTab = () => {
             className="max-w-sm border border-slate-200 rounded-md px-3 py-2 text-sm"
           />
           <div className="space-x-2">
-            <Button onClick={() => setIsImportModalOpen(true)} variant="outline">Import Students</Button>
             <Button>Add Student</Button>
           </div>
         </div>
@@ -95,12 +87,7 @@ const StudentTab = () => {
         </Table>
       </CardContent>
 
-      <SmartCSVImporter
-        open={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        dataType="student"
-        onImportSuccess={handleImportSuccess}
-      />
+
     </Card>
   );
 };

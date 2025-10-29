@@ -16,15 +16,13 @@ import { Label } from '../../ui/Label';
 import * as Dialog from '@radix-ui/react-dialog';
 import { toast } from 'sonner';
 import { supabase } from '../../../utils/supabaseClient';
-import SmartCSVImporter from '../../shared/SmartCSVImporter';
-import { syncService } from '../../../services/syncService';
+
 
 const ClassTab = () => {
   const { schoolId } = useAuthStore();
   const classes = useClasses(schoolId) || [];
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false); // New state for import modal
   const [newClassName, setNewClassName] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -77,7 +75,6 @@ const ClassTab = () => {
             className="max-w-sm"
           />
           <div className="space-x-2">
-            <Button onClick={() => setIsImportModalOpen(true)} variant="outline">Import Classes</Button>
             <Button onClick={() => setIsAddModalOpen(true)}>Add Class</Button>
           </div>
         </div>
@@ -155,12 +152,7 @@ const ClassTab = () => {
         </Dialog.Portal>
       </Dialog.Root>
 
-      <SmartCSVImporter
-        open={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        dataType="class"
-        onImportSuccess={handleImportSuccess}
-      />
+
     </Card>
   );
 };

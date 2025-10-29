@@ -11,26 +11,19 @@ import {
   TableRow,
   TableCell,
 } from '../../../components/ui/Table';
-import SmartCSVImporter from '../../shared/SmartCSVImporter';
-import { syncService } from '../../../services/syncService';
+
 
 const TeacherTab = () => {
   const { schoolId } = useAuthStore();
   // We filter out the unapproved teachers, as they are handled in the ApprovalTab
   const teachers = (useTeachers(schoolId) || []).filter(t => t.approved);
   const [searchQuery, setSearchQuery] = useState('');
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const filteredTeachers = teachers.filter(teacher =>
     (teacher.first_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
     (teacher.last_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
     (teacher.email || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
-
-  const handleImportSuccess = () => {
-    // Trigger a sync after successful import to pull new data
-    syncService.syncAll(schoolId);
-  };
 
   return (
     <Card>
@@ -48,7 +41,6 @@ const TeacherTab = () => {
             className="max-w-sm border border-slate-200 rounded-md px-3 py-2 text-sm"
           />
           <div className="space-x-2">
-            <Button onClick={() => setIsImportModalOpen(true)} variant="outline">Import Teachers</Button>
             <Button>Add Teacher</Button>
           </div>
         </div>
@@ -88,12 +80,7 @@ const TeacherTab = () => {
         </Table>
       </CardContent>
 
-      <SmartCSVImporter
-        open={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        dataType="teacher"
-        onImportSuccess={handleImportSuccess}
-      />
+
     </Card>
   );
 };

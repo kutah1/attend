@@ -7,18 +7,21 @@ import { syncService } from '../../../services/syncService';
 
 import { Button } from '../../ui/Button';
 import * as Tabs from '@radix-ui/react-tabs';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { MenuIcon } from 'lucide-react';
 import ApprovalTab from './ApprovalTab';
 import StudentTab from './StudentTab';
 import TeacherTab from './TeacherTab';
 import ReportTab from './ReportTab';
-import DocumentsTab from './DocumentsTab';
 import ClassTab from './ClassTab';
+import CsvImportsTab from './CsvImportsTab';
 import ProfileModal from '../../shared/ProfileModal';
 
 const HeadteacherDashboard = () => {
   const navigate = useNavigate();
   const { user, logout: authLogout, schoolId } = useAuthStore();
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState('approvals'); // State for active tab
 
   // Data hooks
   const students = useStudents(schoolId) || [];
@@ -38,6 +41,15 @@ const HeadteacherDashboard = () => {
     navigate('/login');
   };
 
+  const tabs = [
+    { value: 'students', label: 'Students' },
+    { value: 'teachers', label: 'Teachers' },
+    { value: 'classes', label: 'Classes' },
+    { value: 'reports', label: 'Reports' },
+    { value: 'approvals', label: 'Approvals' },
+    { value: 'csv-imports', label: 'CSV Imports' },
+  ];
+
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
@@ -55,15 +67,33 @@ const HeadteacherDashboard = () => {
 
       {/* Main Content */}
       <main className="container mx-auto p-4">
-        <Tabs.Root defaultValue="approvals">
-          <Tabs.List className="flex border-b">
-            <Tabs.Trigger value="students" className="px-4 py-2 data-[state=active]:border-b-2 data-[state=active]:border-slate-900">Students</Tabs.Trigger>
-            <Tabs.Trigger value="teachers" className="px-4 py-2 data-[state=active]:border-b-2 data-[state=active]:border-slate-900">Teachers</Tabs.Trigger>
-            <Tabs.Trigger value="classes" className="px-4 py-2 data-[state=active]:border-b-2 data-[state=active]:border-slate-900">Classes</Tabs.Trigger>
-            <Tabs.Trigger value="reports" className="px-4 py-2 data-[state=active]:border-b-2 data-[state=active]:border-slate-900">Reports</Tabs.Trigger>
-            <Tabs.Trigger value="approvals" className="px-4 py-2 data-[state=active]:border-b-2 data-[state=active]:border-slate-900">Approvals</Tabs.Trigger>
-            <Tabs.Trigger value="documents" className="px-4 py-2 data-[state=active]:border-b-2 data-[state=active]:border-slate-900">Documents</Tabs.Trigger>
+        <Tabs.Root value={activeTab} onValueChange={setActiveTab}>
+          {/* Desktop Tabs */}
+          <Tabs.List className="hidden sm:flex border-b">
+            {tabs.map((tab) => (
+              <Tabs.Trigger key={tab.value} value={tab.value} className="px-4 py-2 data-[state=active]:border-b-2 data-[state=active]:border-slate-900">
+                {tab.label}
+              </Tabs.Trigger>
+            ))}
           </Tabs.List>
+
+          {/* Mobile Hamburger Menu */}
+          <div className="sm:hidden flex justify-end mb-4">
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button variant="outline" size="icon">
+                  <MenuIcon className="h-4 w-4" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content className="bg-white border rounded-md shadow-lg p-1 z-50">
+                {tabs.map((tab) => (
+                  <DropdownMenu.Item key={tab.value} onSelect={() => setActiveTab(tab.value)} className="px-4 py-2 hover:bg-gray-100 cursor-pointer rounded-md">
+                    {tab.label}
+                  </DropdownMenu.Item>
+                ))}
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          </div>
 
           <Tabs.Content value="students" className="py-4">
             <StudentTab />
@@ -80,8 +110,8 @@ const HeadteacherDashboard = () => {
           <Tabs.Content value="approvals" className="py-4">
             <ApprovalTab classes={classes} />
           </Tabs.Content>
-          <Tabs.Content value="documents" className="py-4">
-            <DocumentsTab />
+          <Tabs.Content value="csv-imports" className="py-4">
+            <CsvImportsTab />
           </Tabs.Content>
         </Tabs.Root>
       </main>

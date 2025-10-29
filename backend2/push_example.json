@@ -1,0 +1,36 @@
+{
+  "changes": [
+    {
+      "type": "create",
+      "table": "schools",
+      "record": {
+        "id": "f4066835-afca-4fa4-9aae-3a8aabaa363c",
+        "name": "My New School",
+        "slug": "my-new-school",
+        "plan_code": "FREE",
+        "secret_key": "a-very-secret-key"
+      }
+    },
+    {
+      "type": "update",
+      "table": "teachers_local",
+      "record": {
+        "id": "7a686a4c-a45c-4b79-8e2f-72fb3c1f5e1b",
+        "school_id": "f4066835-afca-4fa4-9aae-3a8aabaa363c",
+        "teacher_code": "TCH001",
+        "first_name": "James",
+        "last_name": "Kutah",
+        "email": "jameskutah48@gmail.com",
+        "approved": true,
+        "conflict_version": 0
+      }
+    },
+    {
+      "type": "delete",
+      "table": "students_local",
+      "record": {
+        "id": "some-student-id-to-delete"
+      }
+    }
+  ]
+}

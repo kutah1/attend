@@ -1,5 +1,6 @@
-ClassTab.jsx:49 Error adding class: 
-{code: '42501', details: null, hint: null, message: 'new row violates row-level security policy for table "classes"'}
+SmartCSVImporter.jsx:61 Smart CSV Import error: ReferenceError: syncService is not defined
+    at handleImportSuccess (TeacherTab.jsx:31:5)
+    at handleImport (SmartCSVImporter.jsx:58:7)
 
 ﻿
 

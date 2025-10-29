@@ -3,6 +3,8 @@ import { persist } from 'zustand/middleware';
 import { supabase } from '../utils/supabaseClient';
 import ErrorHandler from '../utils/errorHandler';
 import { db } from '../db';
+import { localSyncService } from '../services/localSyncService';
+import { toast } from 'sonner';
 
 const useAuthStore = create(
   persist(
@@ -43,7 +45,7 @@ const useAuthStore = create(
             if (error) {
               // If it's a network error, mark userSession as null and let the offline path handle it.
               if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
-                console.warn('Online login failed due to network, attempting offline login.');
+                toast.warn('Online login failed due to network, attempting offline login.');
                 userSession = null; // Explicitly set to null to indicate online failed
               } else {
                 throw error; // Real authentication error (e.g., bad credentials)
@@ -79,7 +81,7 @@ const useAuthStore = create(
               data: { school_id: teacherData.school_id }
             });
             if (updateError) {
-              console.error('Failed to update user metadata with school_id:', updateError);
+              toast.error('Failed to update user metadata with school_id:', updateError);
               // Do not throw, as login can still proceed, but RLS might be affected
             }
 
@@ -136,6 +138,9 @@ const useAuthStore = create(
             error: null
           });
 
+          // Set auth token for local backend sync service
+          localSyncService.setAuthToken(userData.token);
+
           return userData;
           
         } catch (error) {
@@ -162,6 +167,9 @@ const useAuthStore = create(
             token: null,
             error: null
           });
+
+          // Clear auth token for local backend sync service
+          localSyncService.setAuthToken(null);
         } catch (error) {
           const handledError = ErrorHandler.handleAuthError(error);
           set({ error: handledError });

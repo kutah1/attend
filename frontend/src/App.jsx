@@ -11,10 +11,14 @@ import TeacherDashboard from './components/users/teacher/TeacherDashboard';
 import NetworkStatus from './components/shared/NetworkStatus';
 import { ProtectedRoute, PublicRoute } from './components/Authentication/ProtectedRoute';
 import { checkDatabaseState, cleanExpiredRecords } from './utils/dbChecker';
+import { localSyncService } from './services/localSyncService';
+import useAuthStore from './stores/authStore';
+import { toast } from 'sonner';
 
 const App = () => {
   const [dbState, setDbState] = useState('checking');
   const [isLoading, setIsLoading] = useState(true);
+  const { isAuthenticated, schoolId } = useAuthStore();
 
   useEffect(() => {
     const initializeApp = async () => {
@@ -26,7 +30,7 @@ const App = () => {
         // Clean expired records
         await cleanExpiredRecords();
       } catch (error) {
-        console.error('Error initializing app:', error);
+        toast.error('Error initializing app:', error);
       } finally {
         setIsLoading(false);
       }
@@ -34,6 +38,20 @@ const App = () => {
 
     initializeApp();
   }, []);
+
+  useEffect(() => {
+    if (isAuthenticated && schoolId) {
+      toast.info('User authenticated, initiating local sync...');
+      localSyncService.syncAllLocal(schoolId);
+    }
+  }, [isAuthenticated, schoolId]);
+
+  useEffect(() => {
+    if (dbState === 'empty' && isAuthenticated && schoolId) {
+      toast.info('Local DB is empty, initiating initial local sync...');
+      localSyncService.syncAllLocal(schoolId);
+    }
+  }, [dbState, isAuthenticated, schoolId]);
 
   // Show loading state
   if (isLoading) {

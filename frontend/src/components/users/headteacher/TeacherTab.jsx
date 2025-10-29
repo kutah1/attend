@@ -12,6 +12,7 @@ import {
   TableCell,
 } from '../../../components/ui/Table';
 import SmartCSVImporter from '../../shared/SmartCSVImporter';
+import { syncService } from '../../../services/syncService';
 
 const TeacherTab = () => {
   const { schoolId } = useAuthStore();

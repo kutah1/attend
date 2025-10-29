@@ -1,4 +1,5 @@
-teacher_code,first_name,last_name,email,role
-T001,John,Doe,john.doe@example.com,teacher
-T002,Jane,Smith,jane.smith@example.com,teacher
-T003,Peter,Jones,peter.jones@example.com,headteacher
+"teacher_code","first_name","last_name","email","role"
+"TCH001","John","Doe","john.doe@example.com","teacher"
+"TCH002","Jane","Smith","jane.smith@example.com","teacher"
+"TCH003","Peter","Jones","peter.jones@example.com","teacher"
+"TCH004","Mary","Williams","mary.williams@example.com","teacher"

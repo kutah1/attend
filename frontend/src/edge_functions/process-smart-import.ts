@@ -12,7 +12,7 @@ serve(async (req) => {
   }
 
   try {
-    const { schoolId, dataType, csvData } = await req.json()
+    const { schoolId, dataType, csvData, created_by_role } = await req.json()
 
     if (!schoolId || !dataType || !Array.isArray(csvData) || csvData.length === 0) {
       throw new Error('Missing schoolId, dataType, or csvData.');
@@ -23,64 +23,41 @@ serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     )
 
+    const isHeadteacher = created_by_role === 'headteacher';
     let results = { processed: 0, merged: 0, created: 0, errors: [] };
 
     if (dataType === 'teacher') {
       for (const row of csvData) {
         const teacherCode = row.teacher_code;
-        const firstName = row.first_name;
-        const lastName = row.last_name;
         const email = row.email;
-        const department = row.department;
 
-        if (!teacherCode || !firstName || !lastName || !email) {
+        if (!teacherCode || !email) {
           results.errors.push(`Skipping row due to missing required fields: ${JSON.stringify(row)}`);
           continue;
         }
 
         results.processed++;
 
-        // Check for existing teacher
         const { data: existingTeacher, error: fetchError } = await supabaseAdmin
           .from('teachers_cloud')
-          .select('id, teacher_code, department') // Select fields that can be merged
+          .select('id')
           .eq('school_id', schoolId)
           .eq('teacher_code', teacherCode)
           .single();
 
-        if (fetchError && fetchError.code !== 'PGRST116') { // PGRST116 means no rows found
+        if (fetchError && fetchError.code !== 'PGRST116') {
           results.errors.push(`Database error checking teacher ${teacherCode}: ${fetchError.message}`);
           continue;
         }
 
-        if (existingTeacher) {
-          // Merge logic: update empty fields
-          const updates = {};
-          if (!existingTeacher.department && department) updates.department = department;
-          // Add other mergeable fields here
-
-          if (Object.keys(updates).length > 0) {
-            const { error: updateError } = await supabaseAdmin
-              .from('teachers_cloud')
-              .update(updates)
-              .eq('id', existingTeacher.id);
-            if (updateError) results.errors.push(`Error merging teacher ${teacherCode}: ${updateError.message}`);
-            else results.merged++;
-          } else {
-            results.processed--; // Not merged, not created, just processed
-          }
-        } else {
-          // Create new teacher (simplified - real implementation would involve auth.admin.createUser)
-          // For now, we'll just create the profile in teachers_cloud
-          const { error: createError } = await supabaseAdmin
+        if (!existingTeacher) {
+           const { error: createError } = await supabaseAdmin
             .from('teachers_cloud')
             .insert({
               school_id: schoolId,
               teacher_code: teacherCode,
-              department: department || null,
               role: 'teacher',
-              approved: true, // Assuming imported teachers are approved
-              // user_id will need to be linked separately or created via auth.admin.createUser
+              approved: isHeadteacher, // Only headteacher can pre-approve
             });
           if (createError) results.errors.push(`Error creating teacher ${teacherCode}: ${createError.message}`);
           else results.created++;
@@ -89,21 +66,18 @@ serve(async (req) => {
     } else if (dataType === 'student') {
       for (const row of csvData) {
         const studentCode = row.student_code;
-        const firstName = row.first_name;
-        const lastName = row.last_name;
         const classId = row.class_id;
 
-        if (!studentCode || !firstName || !lastName || !classId) {
+        if (!studentCode || !classId) {
           results.errors.push(`Skipping row due to missing required fields: ${JSON.stringify(row)}`);
           continue;
         }
 
         results.processed++;
 
-        // Check for existing student
         const { data: existingStudent, error: fetchError } = await supabaseAdmin
           .from('students_cloud')
-          .select('id, student_code, class_id, status') // Select fields that can be merged
+          .select('id')
           .eq('school_id', schoolId)
           .eq('student_code', studentCode)
           .single();
@@ -113,31 +87,14 @@ serve(async (req) => {
           continue;
         }
 
-        if (existingStudent) {
-          // Merge logic: update empty fields
-          const updates = {};
-          if (!existingStudent.class_id && classId) updates.class_id = classId;
-          // Add other mergeable fields here
-
-          if (Object.keys(updates).length > 0) {
-            const { error: updateError } = await supabaseAdmin
-              .from('students_cloud')
-              .update(updates)
-              .eq('id', existingStudent.id);
-            if (updateError) results.errors.push(`Error merging student ${studentCode}: ${updateError.message}`);
-            else results.merged++;
-          } else {
-            results.processed--;
-          }
-        } else {
-          // Create new student
+        if (!existingStudent) {
           const { error: createError } = await supabaseAdmin
             .from('students_cloud')
             .insert({
               school_id: schoolId,
               student_code: studentCode,
               class_id: classId,
-              status: 'enrolled',
+              status: isHeadteacher ? 'enrolled' : 'pending_approval',
             });
           if (createError) results.errors.push(`Error creating student ${studentCode}: ${createError.message}`);
           else results.created++;

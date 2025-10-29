@@ -155,7 +155,7 @@ class SyncService {
       await db.sync_meta.update('students_local', { last_sync_at: new Date().toISOString() });
 
     } catch (error) {
-      console.error('Error pulling tables:', error);
+      toast.error('Error pulling tables:', error);
       throw error; // Re-throw to be caught by syncAll
     }
   }
@@ -187,7 +187,7 @@ class SyncService {
 
       console.log(`Synced ${attendanceToSync.length} attendance records.`);
     } catch (error) {
-      console.error('Error syncing attendance:', error);
+      toast.error('Error syncing attendance:', error);
       throw error;
     }
   }
@@ -273,7 +273,7 @@ class SyncService {
         }
       }
     } catch (error) {
-      console.error('Error syncing students:', error);
+      toast.error('Error syncing students:', error);
       throw error;
     }
   }
@@ -321,7 +321,7 @@ class SyncService {
         }
       }
     } catch (error) {
-      console.error('Error syncing teachers:', error);
+      toast.error('Error syncing teachers:', error);
       throw error;
     }
   }
@@ -367,7 +367,7 @@ class SyncService {
           sync_attempt_count: record.sync_attempt_count + 1
         });
       } catch (error) {
-        console.error('Failed to sync attendance queue record:', error);
+        toast.error('Failed to sync attendance queue record:', error);
         await db.attendance_queue_local.update(record.id, {
           sync_attempt_count: record.sync_attempt_count + 1
         });
@@ -407,7 +407,7 @@ class SyncService {
           throw new Error(data?.error || 'Unknown error processing import');
         }
       } catch (error) {
-        console.error('Failed to sync import:', error);
+        toast.error('Failed to sync import:', error);
         await db.import_staging_local.update(imp.id, { 
           status: 'error', 
           error_details: error.message 
@@ -468,7 +468,7 @@ class SyncService {
         }
       }
     } catch (error) {
-      console.error('Failed to sync approved students:', error);
+      toast.error('Failed to sync approved students:', error);
       throw error;
     }
   }
@@ -493,7 +493,7 @@ class SyncService {
         }
       }
     } catch (error) {
-      console.error('Failed to sync documents:', error);
+      toast.error('Failed to sync documents:', error);
       throw error;
     }
   }
@@ -518,7 +518,7 @@ class SyncService {
         }
       }
     } catch (error) {
-      console.error('Failed to sync classes:', error);
+      toast.error('Failed to sync classes:', error);
       throw error;
     }
   }

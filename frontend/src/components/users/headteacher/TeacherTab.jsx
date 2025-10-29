@@ -11,6 +11,7 @@ import {
   TableRow,
   TableCell,
 } from '../../../components/ui/Table';
+import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
 
 
 const TeacherTab = () => {
@@ -18,6 +19,7 @@ const TeacherTab = () => {
   // We filter out the unapproved teachers, as they are handled in the ApprovalTab
   const teachers = (useTeachers(schoolId) || []).filter(t => t.approved);
   const [searchQuery, setSearchQuery] = useState('');
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const filteredTeachers = teachers.filter(teacher =>
     (teacher.first_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -41,6 +43,7 @@ const TeacherTab = () => {
             className="max-w-sm border border-slate-200 rounded-md px-3 py-2 text-sm"
           />
           <div className="space-x-2">
+            <Button onClick={() => setIsImportModalOpen(true)}>Import Teachers (CSV)</Button>
             <Button>Add Teacher</Button>
           </div>
         </div>
@@ -80,7 +83,17 @@ const TeacherTab = () => {
         </Table>
       </CardContent>
 
-
+      <LocalCSVImporter
+        open={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        dataType="teacher"
+        onImportSuccess={() => {
+          setIsImportModalOpen(false);
+          // The useTeachers hook should automatically re-render with new data
+          // if the sync service processes the import_staging_local entry.
+          // No explicit re-fetch needed here unless there's a delay in sync.
+        }}
+      />
     </Card>
   );
 };

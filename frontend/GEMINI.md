@@ -1,4 +1,4 @@
- read GEMINI.md which is this file then examine my codebase file by file deeply to understand how the attendance app works now 
+ read this file which is this file then examine my codebase file by file deeply to understand how the attendance app works now 
   what to alter, what packages to use from my package.json etc to get my attendance app working and note that 
   all uis remain constant you are only changing logic behind them uis fields can only be altered if in real 
   world scenario it will be needed like email must be unchanged for login get it and do this deeper analysis as 

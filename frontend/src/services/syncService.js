@@ -393,27 +393,46 @@ class SyncService {
         const importerRole = importerTeacher?.role || 'teacher'; // Default to 'teacher' if not found
 
         let functionToInvoke = 'process-smart-import';
-        // If Headteacher imports students, use the dedicated Edge Function
-        if (importerRole === 'headteacher' && imp.data_type === 'student') {
+        let edgeFunctionBody = {
+          importId: imp.id,
+          schoolId: imp.school_id,
+          dataType: imp.data_type,
+          rawDataJson: imp.raw_data_json,
+          importerRole: importerRole,
+        };
+
+        if (imp.data_type.startsWith('local_')) {
+          functionToInvoke = 'process-local-imports';
+          edgeFunctionBody = {
+            localImportStagingId: imp.id, // Pass local ID for status update
+            school_id: imp.school_id,
+            data_type: imp.data_type,
+            raw_data_json: imp.raw_data_json,
+            created_by: imp.created_by,
+          }; 
+        } else if (importerRole === 'headteacher' && imp.data_type === 'student') {
           functionToInvoke = 'process-headteacher-student-import';
         } else if (importerRole === 'headteacher' && imp.data_type === 'class') {
           functionToInvoke = 'process-headteacher-class-import';
         }
 
+        console.log(`[SyncService] Invoking Edge Function: ${functionToInvoke} with body:`, edgeFunctionBody);
         const { data, error } = await supabase.functions.invoke(functionToInvoke, {
-          body: {
-            importId: imp.id,
-            schoolId: imp.school_id,
-            dataType: imp.data_type,
-            rawDataJson: imp.raw_data_json,
-            importerRole: importerRole, // Pass the derived role
-          },
+          body: edgeFunctionBody,
         });
+        console.log(`[SyncService] Edge Function ${functionToInvoke} response - data:`, data, 'error:', error);
 
         if (error) throw error;
 
-        if (data?.success) {
-          await db.import_staging_local.update(imp.id, { status: 'synced' });
+        if (data?.status === 'complete') {
+          await db.import_staging_local.update(imp.id, { status: 'complete', needs_sync: 0 });
+        } else if (data?.status === 'error') {
+          await db.import_staging_local.update(imp.id, { 
+            status: 'error', 
+            error_details: JSON.stringify(data.errorsEncountered || data.error || 'Unknown error'),
+            needs_sync: 0
+          });
+          throw new Error(data.message || 'Import processed with errors.');
         } else {
           throw new Error(data?.error || 'Unknown error processing import');
         }

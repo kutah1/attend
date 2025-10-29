@@ -117,8 +117,6 @@ const SYNCED_TABLES = [
   'document_links_local',
   'import_staging_local',
   'attendance_queue_local',
-  'audit_logs_local',
-  'sync_queue',
 ];
 
 // ---------------------------

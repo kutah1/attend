@@ -8,6 +8,7 @@ import Papa from 'papaparse';
 import { db } from '../../db';
 import useAuthStore from '../../stores/authStore';
 import { v4 as uuidv4 } from 'uuid';
+import { supabase } from '../../utils/supabaseClient';
 
 const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
   const { schoolId, user } = useAuthStore();
@@ -42,7 +43,7 @@ const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
 
           const rawDataJson = JSON.stringify(results.data);
           const uploadTimestamp = new Date().toISOString();
-          const createdBy = user?.id; // Assuming user.id is the creator
+          const createdBy = user?.profile?.teacher_code; // Use teacher_code from user profile
 
           if (!schoolId) {
             toast.error('School ID not found. Cannot perform local import.');
@@ -50,21 +51,22 @@ const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
             return;
           }
 
+          const newRecordId = uuidv4();
           await db.import_staging_local.add({
-            id: uuidv4(),
+            id: newRecordId,
             school_id: schoolId,
             upload_timestamp: uploadTimestamp,
             data_type: dataType, // e.g., 'student', 'class'
             raw_data_json: rawDataJson,
-            status: 'draft', // Initial status
+            status: 'pending_sync', // Set to pending_sync to trigger Edge Function
             error_details: null,
             created_by: createdBy,
             needs_sync: 1, // Mark for sync if applicable
             is_deleted: 0,
           });
 
-          toast.success(`Local import for ${dataType} data staged successfully!`);
-          onImportSuccess();
+          toast.success(`Local import for ${dataType} data staged. Syncing...`);
+          onImportSuccess(); // This will trigger syncService.syncAll in CsvImportsTab
           onClose();
         },
         error: (err) => {
@@ -73,8 +75,8 @@ const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
         },
       });
     } catch (error) {
-      console.error('File read error:', error);
-      toast.error('Failed to read file.');
+      console.error('File read or import error:', error);
+      toast.error('Failed to read file or initiate import.');
     } finally {
       setLoading(false);
     }

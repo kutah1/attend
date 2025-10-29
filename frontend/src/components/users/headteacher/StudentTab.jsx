@@ -11,6 +11,7 @@ import {
   TableRow,
   TableCell,
 } from '../../../components/ui/Table';
+import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
 
 
 const StudentTab = () => {
@@ -18,6 +19,7 @@ const StudentTab = () => {
   const students = useStudents(schoolId) || [];
   const classes = useClasses(schoolId) || []; // Fetch classes data
   const [searchQuery, setSearchQuery] = useState('');
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   // Create a map for efficient class_id to className lookup
   const classMap = new Map(classes.map(cls => [cls.id, cls.name]));
@@ -50,6 +52,7 @@ const StudentTab = () => {
             className="max-w-sm border border-slate-200 rounded-md px-3 py-2 text-sm"
           />
           <div className="space-x-2">
+            <Button onClick={() => setIsImportModalOpen(true)}>Import Students (CSV)</Button>
             <Button>Add Student</Button>
           </div>
         </div>
@@ -87,7 +90,17 @@ const StudentTab = () => {
         </Table>
       </CardContent>
 
-
+      <LocalCSVImporter
+        open={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        dataType="student"
+        onImportSuccess={() => {
+          setIsImportModalOpen(false);
+          // The useStudents hook should automatically re-render with new data
+          // if the sync service processes the import_staging_local entry.
+          // No explicit re-fetch needed here unless there's a delay in sync.
+        }}
+      />
     </Card>
   );
 };

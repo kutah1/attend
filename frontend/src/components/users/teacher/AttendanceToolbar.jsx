@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { format } from 'date-fns';
 import { Button } from '../../../components/ui/Button';
 import { Card, CardContent } from '../../../components/ui/Card';
+import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
 
 const AttendanceToolbar = ({ selectedDate, onDateChange, onMarkAllPresent, onMarkAllAbsent, onSaveAttendance, isSaving, isSaved }) => {
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+
   return (
     <Card className="mb-4">
       <CardContent className="flex flex-col sm:flex-row justify-between items-center p-4 gap-4">
@@ -12,6 +15,9 @@ const AttendanceToolbar = ({ selectedDate, onDateChange, onMarkAllPresent, onMar
           {/* Date picker functionality will be added here later */}
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button onClick={() => setIsImportModalOpen(true)} variant="outline" size="sm">
+            Import Students (CSV)
+          </Button>
           <Button onClick={onMarkAllPresent} variant="outline" size="sm">
             Mark All Present
           </Button>
@@ -23,6 +29,18 @@ const AttendanceToolbar = ({ selectedDate, onDateChange, onMarkAllPresent, onMar
           </Button>
         </div>
       </CardContent>
+
+      <LocalCSVImporter
+        open={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        dataType="student"
+        onImportSuccess={() => {
+          setIsImportModalOpen(false);
+          // The useStudents hook in TeacherDashboard should automatically re-render with new data
+          // if the sync service processes the import_staging_local entry.
+          // No explicit re-fetch needed here unless there's a delay in sync.
+        }}
+      />
     </Card>
   );
 };

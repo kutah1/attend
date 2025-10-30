@@ -61,7 +61,7 @@ serve(async (req) => {
             school_id: school_id,
             teacher_code: teacherCloudData.teacher_code,
             role: teacherCloudData.role || 'teacher',
-            approved: true, // Headteacher imports are always approved
+            approved: false, // Headteacher imports are now pending approval
             department: teacherCloudData.department || null,
             user_id: null, // User ID will be linked during actual user registration/onboarding
             is_deleted: false,

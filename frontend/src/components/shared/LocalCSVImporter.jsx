@@ -41,7 +41,17 @@ const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
             return;
           }
 
-          const rawDataJson = JSON.stringify(results.data);
+          let processedData = results.data;
+
+          // If importing teacher data, ensure 'approved' status is explicitly false
+          if (dataType === 'local_teacher_data') {
+            processedData = results.data.map(teacher => ({
+              ...teacher,
+              approved: false,
+            }));
+          }
+
+          const rawDataJson = JSON.stringify(processedData);
           const uploadTimestamp = new Date().toISOString();
           const createdBy = user?.profile?.teacher_code; // Use teacher_code from user profile
 

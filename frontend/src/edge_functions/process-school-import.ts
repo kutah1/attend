@@ -53,7 +53,7 @@ serve(async (req)=>{
             last_name: row[2],
             email: row[3],
             role: row[4] || 'teacher',
-            approved: true
+            approved: false
           }));
         // This is a simplified insert. Real implementation would involve auth.admin.createUser and linking user_id
         const { error } = await supabaseAdmin.from('teachers_cloud').upsert(teachersToInsert, {

@@ -120,6 +120,7 @@ class SyncService {
             return { ...cloudTeacher, needs_sync: 0 };
           }
         });
+        console.log('[SyncService] Merged teachers before bulkPut (pullAllTables):', mergedTeachers);
         await db.teachers_local.bulkPut(mergedTeachers);
       }
       await db.sync_meta.update('teachers_local', { last_sync_at: new Date().toISOString() });
@@ -304,6 +305,7 @@ class SyncService {
             // Remove local-only fields and PII before sync
             const { needs_sync: _, first_name, last_name, email, ...syncData } = teacher;
 
+            console.log('[SyncService] Pushing to teachers_cloud (syncData):', syncData);
             await supabase
               .from('teachers_cloud')
               .upsert(syncData);

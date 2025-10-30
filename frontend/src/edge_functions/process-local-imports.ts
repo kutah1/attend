@@ -47,10 +47,45 @@ serve(async (req) => {
     let recordsProcessed = 0;
     let errorsEncountered = [];
 
-    // This edge function is now intended for generic local imports, not specific student/teacher/class processing.
-    // Specific Headteacher imports are handled by process-headteacher-student-import, etc.
-    // If there are other generic 'local_' data_types, they would be processed here.
-    errorsEncountered.push(`No specific processing logic for data_type: ${data_type} in process-local-imports. This function is for generic local imports.`);
+    const parsedData = JSON.parse(raw_data_json);
+
+    if (data_type === 'local_teacher_data') {
+      for (const row of parsedData) {
+        try {
+          const teacherCode = row.teacher_code;
+          if (!teacherCode) {
+            errorsEncountered.push(`Skipping row due to missing required field: teacher_code in row: ${JSON.stringify(row)}`);
+            continue;
+          }
+
+          // The 'approved' status should already be set to false by LocalCSVImporter
+          const { first_name, last_name, email, ...teacherCloudData } = row;
+          
+          const { error: upsertError } = await supabaseAdmin
+            .from('teachers_cloud')
+            .upsert({
+              school_id: school_id,
+              teacher_code: teacherCode,
+              role: teacherCloudData.role || 'teacher',
+              approved: teacherCloudData.approved === false ? false : true, // Explicitly use false, default to true if not provided
+              department: teacherCloudData.department || null,
+              user_id: teacherCloudData.user_id || null,
+              is_deleted: teacherCloudData.is_deleted || false,
+            });
+
+          if (upsertError) {
+            errorsEncountered.push(`Error upserting teacher ${teacherCode}: ${upsertError.message}`);
+          } else {
+            recordsProcessed++;
+          }
+        } catch (err) {
+          errorsEncountered.push(`Unexpected error processing teacher row: ${err.message}`);
+        }
+      }
+    } else {
+      // Fallback for other undefined local import types
+      errorsEncountered.push(`No specific processing logic for data_type: ${data_type} in process-local-imports. This function is for generic local imports.`);
+    }
 
     let newStatus = errorsEncountered.length > 0 ? 'processed_with_errors' : 'processed_successfully';
 

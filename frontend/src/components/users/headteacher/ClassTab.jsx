@@ -16,6 +16,7 @@ import { Label } from '../../ui/Label';
 import * as Dialog from '@radix-ui/react-dialog';
 import { toast } from 'sonner';
 import { supabase } from '../../../utils/supabaseClient';
+import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
 
 
 const ClassTab = () => {
@@ -55,8 +56,11 @@ const ClassTab = () => {
   };
 
   const handleImportSuccess = () => {
+    setIsImportModalOpen(false);
     // Trigger a sync after successful import to pull new data
-    syncService.syncAll(schoolId);
+    // The useClasses hook should automatically re-render with new data
+    // if the sync service processes the import_staging_local entry.
+    // No explicit re-fetch needed here unless there's a delay in sync.
   };
 
   return (
@@ -75,6 +79,7 @@ const ClassTab = () => {
             className="max-w-sm"
           />
           <div className="space-x-2">
+            <Button onClick={() => setIsImportModalOpen(true)}>Import Classes (CSV)</Button>
             <Button onClick={() => setIsAddModalOpen(true)}>Add Class</Button>
           </div>
         </div>

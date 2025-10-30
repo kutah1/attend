@@ -173,8 +173,8 @@ class SyncService {
 
       // Prepare records for Supabase. Remove local-only fields.
       const recordsForSupabase = attendanceToSync.map(record => {
-        const { needs_sync, local_updated_at, ...rest } = record;
-        return { ...rest, server_updated_at: new Date().toISOString() };
+        const { needs_sync, ...rest } = record; // Only remove needs_sync
+        return { ...rest, updated_at: new Date().toISOString() };
       });
 
       const { error } = await supabase.from('attendance').upsert(recordsForSupabase, { onConflict: 'student_code,date,school_id' });

@@ -231,7 +231,14 @@ CREATE TABLE public.usage_counters (
 );
 
 
+  1 ALTER TABLE public.attendance
+   2 RENAME COLUMN server_updated_at TO updated_at;
 
+
+   1     ALTER TABLE public.attendance
+   2     RENAME COLUMN server_updated_at TO updated_at;
+
+   
 2. Real-World Scenario: Teacher-Initiated Student Import
 Here is the correct workflow to ensure consistency across all users:
 Step 1: Local Import and Validation (Teacher's Device) 📲

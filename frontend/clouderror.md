@@ -1,1 +1,0 @@
-teachers_local.bulkPut(): 4 of 5 operations failed. Errors: ConstraintError: Unable to add key to index 'teacher_code': at least one key does not satisfy the uniqueness requirements.

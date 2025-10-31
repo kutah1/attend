@@ -4,22 +4,29 @@ import Dexie from 'dexie';
 // Create database instance
 export const db = new Dexie('AttendanceAppDB');
 
+import useStagingStore from './stores/stagingStore';
+
 // Define sync tracking hooks
 function addSyncHooks(table) {
   if (!table) return;
+
+  const tableName = table.name;
 
   table.hook('creating', (primKey, obj) => {
     obj.needs_sync = 1;
     obj.local_updated_at = new Date().toISOString();
     obj.server_updated_at = null;
+    useStagingStore.getState().addRecordToSync(obj, tableName);
     return obj;
   });
 
-  table.hook('updating', (mods) => {
+  table.hook('updating', (mods, primKey, obj) => {
     if (!Object.prototype.hasOwnProperty.call(mods, 'needs_sync')) {
       mods.needs_sync = 1;
     }
     mods.local_updated_at = new Date().toISOString();
+    const updatedRecord = { ...obj, ...mods };
+    useStagingStore.getState().addRecordToSync(updatedRecord, tableName);
     return mods;
   });
 }
@@ -122,7 +129,9 @@ const SYNCED_TABLES = [
 // ---------------------------
 // Initialize sync hooks after database opens
 // ---------------------------
+import { initStagingService } from './services/stagingService';
 db.on('ready', () => {
+  initStagingService();
   SYNCED_TABLES.forEach(tableName => {
     addSyncHooks(db[tableName]);
   });

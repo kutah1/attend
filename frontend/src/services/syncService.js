@@ -92,38 +92,40 @@ class SyncService {
       await db.sync_meta.update('classes', { last_sync_at: new Date().toISOString() });
 
       // Pull Teachers
-      const { data: cloudTeachers, error: teachersError } = await supabase
+      // Fetch all teachers for the school_id, regardless of updated_at, to ensure pending teachers are always considered.
+      const { data: allCloudTeachers, error: allTeachersError } = await supabase
         .from('teachers_cloud')
         .select('*')
-        .eq('school_id', schoolId)
-        .gt('updated_at', lastSyncTimes.get('teachers_local') || new Date(0).toISOString());
-      if (teachersError) throw teachersError;
-      if (cloudTeachers && cloudTeachers.length > 0) {
-        // Map local teachers by teacher_code for efficient lookup
+        .eq('school_id', schoolId);
+      if (allTeachersError) throw allTeachersError;
+
+      if (allCloudTeachers && allCloudTeachers.length > 0) {
         const localTeachersMap = new Map((await db.teachers_local.where('school_id').equals(schoolId).toArray()).map(t => [t.teacher_code, t]));
         
-        const mergedTeachers = cloudTeachers.map(cloudTeacher => {
-          const localTeacher = localTeachersMap.get(cloudTeacher.teacher_code); // Match by teacher_code
+        const mergedTeachers = allCloudTeachers.map(cloudTeacher => {
+          const localTeacher = localTeachersMap.get(cloudTeacher.teacher_code);
           if (localTeacher) {
-            // Merge, preserving local PII
             return {
-              ...localTeacher, // Start with local data
-              ...cloudTeacher, // Overlay cloud data (non-PII fields)
-              // Explicitly keep local PII if cloud doesn't provide it (which it shouldn't)
+              ...localTeacher,
+              ...cloudTeacher,
               first_name: localTeacher.first_name || cloudTeacher.first_name, 
               last_name: localTeacher.last_name || cloudTeacher.last_name,
               email: localTeacher.email || cloudTeacher.email,
-              needs_sync: 0, // Just pulled from server
+              needs_sync: 0,
             };
           } else {
-            // New teacher from cloud, PII will be populated on login
             return { ...cloudTeacher, needs_sync: 0 };
           }
         });
         console.log('[SyncService] Merged teachers before bulkPut (pullAllTables):', mergedTeachers);
         await db.teachers_local.bulkPut(mergedTeachers);
       }
-      await db.sync_meta.update('teachers_local', { last_sync_at: new Date().toISOString() });
+      // Update sync meta for teachers_local based on the latest updated_at from all cloud teachers
+      const latestTeacherUpdate = allCloudTeachers.reduce((latest, teacher) => {
+        const teacherUpdatedAt = new Date(teacher.updated_at);
+        return teacherUpdatedAt > latest ? teacherUpdatedAt : latest;
+      }, new Date(0));
+      await db.sync_meta.update('teachers_local', { last_sync_at: latestTeacherUpdate.toISOString() });
 
       // Pull Students
       const { data: cloudStudents, error: studentsError } = await supabase

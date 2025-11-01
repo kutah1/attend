@@ -140,6 +140,8 @@ const useAuthStore = create(
 
           // Set auth token for local backend sync service
           localSyncService.setAuthToken(userData.token);
+          syncService.setTeacherCode(teacherData.teacher_code);
+          syncService.setUserRole(teacherData.role);
 
           return userData;
           

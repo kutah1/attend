@@ -85,13 +85,79 @@ const StudentTab = () => {
       
 
 
-              if (error) throw error;
+                      if (error) throw error;
 
 
-              setCloudStudents(data);
+      
 
 
-            } catch (err) {
+              
+
+
+      
+
+
+                      // Fetch PII from local db.students_local and merge
+
+
+      
+
+
+                      const studentsWithPII = await Promise.all(data.map(async (cloudStudent) => {
+
+
+      
+
+
+                        const localStudent = await db.students_local.where('student_code').equals(cloudStudent.student_code).first();
+
+
+      
+
+
+                        return {
+
+
+      
+
+
+                          ...cloudStudent,
+
+
+      
+
+
+                          first_name: localStudent?.first_name || 'N/A',
+
+
+      
+
+
+                          last_name: localStudent?.last_name || 'N/A',
+
+
+      
+
+
+                        };
+
+
+      
+
+
+                      }));
+
+
+      
+
+
+                      setCloudStudents(studentsWithPII);
+
+
+      
+
+
+                    } catch (err) {
 
 
               setError(err.message);
@@ -316,37 +382,43 @@ const StudentTab = () => {
             <TableRow>
 
 
-              <TableHead>Student Code</TableHead>
+                            <TableHead>Student Code</TableHead>
 
 
-              <TableHead>Class ID</TableHead>
+                            <TableHead>First Name</TableHead>
 
 
-              <TableHead>Status</TableHead>
+                            <TableHead>Last Name</TableHead>
 
 
-              <TableHead>Enrolled At</TableHead>
+                            <TableHead>Class ID</TableHead>
 
 
-              <TableHead>Created At</TableHead>
+                            <TableHead>Status</TableHead>
 
 
-              <TableHead>Updated At</TableHead>
+                            <TableHead>Enrolled At</TableHead>
 
 
-              <TableHead className="text-right">Actions</TableHead>
+                            <TableHead>Created At</TableHead>
 
 
-            </TableRow>
+                            <TableHead>Updated At</TableHead>
 
 
-          </TableHeader>
+                            <TableHead className="text-right">Actions</TableHead>
 
 
-          <TableBody>
+                          </TableRow>
 
 
-            {filteredStudents.length > 0 ? (
+                        </TableHeader>
+
+
+                        <TableBody>
+
+
+                          {filteredStudents.length > 0 ? (
 
 
                             filteredStudents.map((student) => (
@@ -358,7 +430,13 @@ const StudentTab = () => {
                                 <TableCell className="font-medium">{student.student_code}</TableCell>
 
 
-                  <TableCell>{student.class_id}</TableCell>
+                                <TableCell>{student.first_name}</TableCell>
+
+
+                                <TableCell>{student.last_name}</TableCell>
+
+
+                                <TableCell>{student.class_id}</TableCell>
 
 
                   <TableCell>{student.status}</TableCell>

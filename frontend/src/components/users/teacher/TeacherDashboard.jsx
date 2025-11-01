@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import useAuthStore from '../../../stores/authStore';
-import { useStudents, useAttendance } from '../../../hooks/useDexie';
 import { syncService } from '../../../services/syncService';
 import { db } from '../../../db'; // Import db for direct Dexie operations
 import { format } from 'date-fns';
+import { supabase } from '../../../utils/supabaseClient'; // Import supabase
 
 import { Button } from '../../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../../components/ui/Card';
@@ -21,15 +21,13 @@ const TeacherDashboard = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [isSaved, setIsSaved] = useState(true); // Track if changes are saved
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [cloudAttendanceRecords, setCloudAttendanceRecords] = useState([]);
+  const [loadingAttendance, setLoadingAttendance] = useState(true);
 
   // User-specific data from the auth store
   const schoolId = user?.profile?.school_id;
   const classId = user?.profile?.class_id; // Assuming class_id is part of teacher profile
   const teacherCode = user?.profile?.teacher_code;
-
-  // Data hooks
-  const students = useStudents(schoolId, classId) || [];
-  const attendanceRecords = useAttendance(schoolId, format(selectedDate, 'yyyy-MM-dd')) || [];
 
   // Effect to trigger sync on component mount
   useEffect(() => {
@@ -37,6 +35,59 @@ const TeacherDashboard = () => {
       syncService.syncAll(schoolId);
     }
   }, [schoolId]);
+
+  // Effect to fetch cloud attendance records and merge PII
+  useEffect(() => {
+    const fetchAttendance = async () => {
+      if (!schoolId || !classId) return;
+      setLoadingAttendance(true);
+      try {
+        const formattedDate = format(selectedDate, 'yyyy-MM-dd');
+        const { data: cloudRecords, error } = await supabase
+          .from('attendance')
+          .select('id, student_code, status, notes, local_updated_at, updated_at, conflict_version')
+          .eq('school_id', schoolId)
+          .eq('class_id', classId)
+          .eq('date', formattedDate);
+
+        if (error) throw error;
+
+        // Fetch all students for the class to ensure all are displayed, even if no attendance record exists
+        const { data: classStudents, error: studentsError } = await supabase
+          .from('students_cloud')
+          .select('id, student_code')
+          .eq('school_id', schoolId)
+          .eq('class_id', classId);
+        if (studentsError) throw studentsError;
+
+        const mergedAttendance = await Promise.all(classStudents.map(async (student) => {
+          const localStudentPII = await db.students_local.where('student_code').equals(student.student_code).first();
+          const attendanceRecord = cloudRecords.find(rec => rec.student_code === student.student_code);
+
+          return {
+            student_id: student.id,
+            student_code: student.student_code,
+            first_name: localStudentPII?.first_name || 'N/A',
+            last_name: localStudentPII?.last_name || 'N/A',
+            status: attendanceRecord?.status || 'unmarked', // Default status
+            notes: attendanceRecord?.notes || '',
+            attendance_id: attendanceRecord?.id || null,
+            local_updated_at: attendanceRecord?.local_updated_at || null,
+            updated_at: attendanceRecord?.updated_at || null,
+            conflict_version: attendanceRecord?.conflict_version || 0,
+          };
+        }));
+        setCloudAttendanceRecords(mergedAttendance);
+      } catch (err) {
+        toast.error(`Failed to fetch attendance: ${err.message}`);
+        console.error('Error fetching attendance:', err);
+      } finally {
+        setLoadingAttendance(false);
+      }
+    };
+
+    fetchAttendance();
+  }, [schoolId, classId, selectedDate]);
 
   const handleLogout = () => {
     authLogout();
@@ -47,10 +98,11 @@ const TeacherDashboard = () => {
   const handleMarkAttendance = async (studentCode, status) => {
     setIsSaved(false); // Mark as unsaved
     const timestamp = new Date().toISOString();
-    const existingRecord = attendanceRecords.find(r => r.student_code === studentCode);
+    const existingRecord = cloudAttendanceRecords.find(r => r.student_code === studentCode);
 
+    // Update local Dexie DB
     await db.attendance.put({
-      id: existingRecord?.id || crypto.randomUUID(),
+      id: existingRecord?.attendance_id || crypto.randomUUID(),
       school_id: schoolId,
       class_id: classId,
       student_code: studentCode,
@@ -59,10 +111,17 @@ const TeacherDashboard = () => {
       status: status,
       notes: existingRecord?.notes || '',
       local_updated_at: timestamp,
-      server_updated_at: null,
+      updated_at: null, // Will be set by Supabase on sync
       is_deleted: false,
       conflict_version: (existingRecord?.conflict_version || 0) + 1,
+      needs_sync: 1, // Mark for sync
     });
+
+    // Optimistically update UI
+    setCloudAttendanceRecords(prevRecords => prevRecords.map(rec =>
+      rec.student_code === studentCode ? { ...rec, status: status, local_updated_at: timestamp, conflict_version: rec.conflict_version + 1 } : rec
+    ));
+
     toast.success(`Attendance marked as ${status} for ${studentCode}`);
   };
 
@@ -70,24 +129,33 @@ const TeacherDashboard = () => {
     setIsSaving(true);
     setIsSaved(false);
     const timestamp = new Date().toISOString();
-    const bulkAttendance = students.map(student => {
-      const existingRecord = attendanceRecords.find(r => r.student_code === student.student_code);
+
+    const bulkAttendanceUpdates = await Promise.all(cloudAttendanceRecords.map(async (record) => {
+      const existingRecord = await db.attendance.where({ school_id: schoolId, date: format(selectedDate, 'yyyy-MM-dd'), student_code: record.student_code }).first();
       return {
         id: existingRecord?.id || crypto.randomUUID(),
         school_id: schoolId,
         class_id: classId,
-        student_code: student.student_code,
+        student_code: record.student_code,
         teacher_code: teacherCode,
         date: format(selectedDate, 'yyyy-MM-dd'),
         status: 'present',
         notes: existingRecord?.notes || '',
         local_updated_at: timestamp,
-        server_updated_at: null,
+        updated_at: null,
         is_deleted: false,
         conflict_version: (existingRecord?.conflict_version || 0) + 1,
+        needs_sync: 1,
       };
-    });
-    await db.attendance.bulkPut(bulkAttendance);
+    }));
+
+    await db.attendance.bulkPut(bulkAttendanceUpdates);
+
+    // Optimistically update UI
+    setCloudAttendanceRecords(prevRecords => prevRecords.map(rec =>
+      ({ ...rec, status: 'present', local_updated_at: timestamp, conflict_version: rec.conflict_version + 1 })
+    ));
+
     setIsSaving(false);
     setIsSaved(false);
     toast.success('All students marked present.');
@@ -97,24 +165,33 @@ const TeacherDashboard = () => {
     setIsSaving(true);
     setIsSaved(false);
     const timestamp = new Date().toISOString();
-    const bulkAttendance = students.map(student => {
-      const existingRecord = attendanceRecords.find(r => r.student_code === student.student_code);
+
+    const bulkAttendanceUpdates = await Promise.all(cloudAttendanceRecords.map(async (record) => {
+      const existingRecord = await db.attendance.where({ school_id: schoolId, date: format(selectedDate, 'yyyy-MM-dd'), student_code: record.student_code }).first();
       return {
         id: existingRecord?.id || crypto.randomUUID(),
         school_id: schoolId,
         class_id: classId,
-        student_code: student.student_code,
+        student_code: record.student_code,
         teacher_code: teacherCode,
         date: format(selectedDate, 'yyyy-MM-dd'),
         status: 'absent',
         notes: existingRecord?.notes || '',
         local_updated_at: timestamp,
-        server_updated_at: null,
+        updated_at: null,
         is_deleted: false,
         conflict_version: (existingRecord?.conflict_version || 0) + 1,
+        needs_sync: 1,
       };
-    });
-    await db.attendance.bulkPut(bulkAttendance);
+    }));
+
+    await db.attendance.bulkPut(bulkAttendanceUpdates);
+
+    // Optimistically update UI
+    setCloudAttendanceRecords(prevRecords => prevRecords.map(rec =>
+      ({ ...rec, status: 'absent', local_updated_at: timestamp, conflict_version: rec.conflict_version + 1 })
+    ));
+
     setIsSaving(false);
     setIsSaved(false);
     toast.success('All students marked absent.');
@@ -145,6 +222,14 @@ const TeacherDashboard = () => {
     toast.info(`Add note for student ${studentId}. Current: ${currentNote}`);
   };
 
+  if (loadingAttendance) {
+    return (
+      <div className="flex justify-center items-center h-32">
+        <Loader2 className="h-8 w-8 animate-spin text-primary-500" />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
@@ -172,8 +257,7 @@ const TeacherDashboard = () => {
           isSaved={isSaved}
         />
         <AttendanceList
-          students={students}
-          attendanceRecords={attendanceRecords}
+          attendanceRecords={cloudAttendanceRecords}
           onMarkAttendance={handleMarkAttendance}
           onAddNote={handleAddNote}
           isProcessing={isSaving}

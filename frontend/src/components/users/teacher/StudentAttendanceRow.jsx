@@ -2,7 +2,7 @@ import React from 'react';
 import { Button } from '../../../components/ui/Button';
 import { cn } from '../../../utils/cn';
 
-const StudentAttendanceRow = ({ student, attendanceRecord, onMarkAttendance, onAddNote, isProcessing }) => {
+const StudentAttendanceRow = ({ attendanceRecord, onMarkAttendance, onAddNote, isProcessing }) => {
   const status = attendanceRecord?.status || 'not_marked';
 
   const getStatusButtonClass = (buttonStatus) => {
@@ -20,15 +20,15 @@ const StudentAttendanceRow = ({ student, attendanceRecord, onMarkAttendance, onA
   return (
     <div className="flex items-center justify-between py-3 px-4 border-b last:border-b-0">
       <div className="flex-1">
-        <p className="font-medium text-sm">{`${student.first_name} ${student.last_name}`}</p>
-        <p className="text-xs text-gray-500">{student.student_code}</p>
+        <p className="font-medium text-sm">{`${attendanceRecord.first_name} ${attendanceRecord.last_name}`}</p>
+        <p className="text-xs text-gray-500">{attendanceRecord.student_code}</p>
       </div>
       <div className="flex items-center gap-2">
         <Button
           variant="ghost"
           size="sm"
           className={getStatusButtonClass('present')}
-          onClick={() => onMarkAttendance(student.student_code, 'present')}
+          onClick={() => onMarkAttendance(attendanceRecord.student_code, 'present')}
           disabled={isProcessing}
         >
           Present
@@ -37,7 +37,7 @@ const StudentAttendanceRow = ({ student, attendanceRecord, onMarkAttendance, onA
           variant="ghost"
           size="sm"
           className={getStatusButtonClass('absent')}
-          onClick={() => onMarkAttendance(student.student_code, 'absent')}
+          onClick={() => onMarkAttendance(attendanceRecord.student_code, 'absent')}
           disabled={isProcessing}
         >
           Absent
@@ -46,7 +46,7 @@ const StudentAttendanceRow = ({ student, attendanceRecord, onMarkAttendance, onA
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => onAddNote(student.id, attendanceRecord?.notes || '')}
+          onClick={() => onAddNote(attendanceRecord.student_id, attendanceRecord?.notes || '')}
           disabled={isProcessing}
         >
           Note

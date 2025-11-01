@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import useAuthStore from '../../../stores/authStore';
+import useZustandDb from '../../../Z_db'; // Import the new store
 import { useStudents, useTeachers, useClasses } from '../../../hooks/useDexie';
 import { syncService } from '../../../services/syncService';
 
@@ -22,6 +23,13 @@ const HeadteacherDashboard = () => {
   const { user, logout: authLogout, schoolId } = useAuthStore();
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('approvals'); // State for active tab
+
+  // Subscribe to all Dexie tables via Zustand
+  useEffect(() => {
+    const unsubscribe = useZustandDb.getState().subscribeToAll();
+    // Unsubscribe on component unmount
+    return () => unsubscribe();
+  }, []);
 
   // Data hooks
   const students = useStudents(schoolId) || [];
@@ -47,7 +55,6 @@ const HeadteacherDashboard = () => {
     { value: 'classes', label: 'Classes' },
     { value: 'reports', label: 'Reports' },
     { value: 'approvals', label: 'Approvals' },
-    { value: 'csv-imports', label: 'CSV Imports' },
   ];
 
   return (
@@ -109,9 +116,6 @@ const HeadteacherDashboard = () => {
           </Tabs.Content>
           <Tabs.Content value="approvals" className="py-4">
             <ApprovalTab classes={classes} />
-          </Tabs.Content>
-          <Tabs.Content value="csv-imports" className="py-4">
-            <CsvImportsTab />
           </Tabs.Content>
         </Tabs.Root>
       </main>

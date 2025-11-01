@@ -256,3 +256,5 @@ The system supports extracting data, typically for reporting needs (e.g., studen
 
 This process efficiently extracts massive amounts of data without locking up the database and ensures that file management (downloads, history) is integrated into the local device cache.
   file okay so can you give me the prompt for that but I will have the above file in GEMINI.md and don't let the prompt waste me tokens okay it must be specific and systems level thinking mode so tha it will know waht do at each stage
+
+  

@@ -18,10 +18,20 @@ class SyncService {
     this.isOnline = navigator.onLine;
     this.isSyncing = false;
     this.syncInterval = null;
+    this.teacherCode = null; // Initialize teacherCode
+    this.userRole = null; // Initialize userRole
     
     // Setup online/offline listeners
     window.addEventListener('online', this.handleOnline);
     window.addEventListener('offline', this.handleOffline);
+  }
+
+  setTeacherCode(teacherCode) {
+    this.teacherCode = teacherCode;
+  }
+
+  setUserRole(role) {
+    this.userRole = role;
   }
 
   handleOnline = () => {
@@ -159,9 +169,45 @@ class SyncService {
       }
       await db.sync_meta.update('students_local', { last_sync_at: new Date().toISOString() });
 
+      // Pull Schools and Usage Counters
+      await this.pullSchools(schoolId);
+      await this.pullUsageCounters(schoolId);
+
     } catch (error) {
       toast.error('Error pulling tables:', error);
       throw error; // Re-throw to be caught by syncAll
+    }
+  }
+
+  async pullSchools(schoolId) {
+    if (!schoolId) return;
+    try {
+      const { data: schools, error } = await supabase
+        .from('schools')
+        .select('*')
+        .eq('id', schoolId); // Assuming a school only syncs its own data
+      if (error) throw error;
+      if (schools.length > 0) await db.schools.bulkPut(schools);
+      console.log(`[SyncService] Pulled ${schools.length} school records.`);
+    } catch (error) {
+      toast.error('Error pulling schools:', error);
+      throw error;
+    }
+  }
+
+  async pullUsageCounters(schoolId) {
+    if (!schoolId) return;
+    try {
+      const { data: usageCounters, error } = await supabase
+        .from('usage_counters')
+        .select('*')
+        .eq('school_id', schoolId);
+      if (error) throw error;
+      if (usageCounters.length > 0) await db.usage_counters.bulkPut(usageCounters);
+      console.log(`[SyncService] Pulled ${usageCounters.length} usage counter records.`);
+    } catch (error) {
+      toast.error('Error pulling usage counters:', error);
+      throw error;
     }
   }
 

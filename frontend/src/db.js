@@ -38,19 +38,19 @@ db.version(2).stores({
   // Core tables with optimistic locking
   schools: [
     'id, &slug, name, plan_code, is_deleted',
-    'created_at, updated_at, secret_key, needs_sync'
+    'created_at, updated_at, needs_sync'
   ].join(','),
 
   classes: [
-    'id, school_id, name, is_deleted',
+    'id, school_id, name, grade, section, room, schedule, is_deleted',
     'created_at, updated_at, &[school_id+name], needs_sync'
   ].join(','),
 
   // PII tables with local data
   teachers_local: [
-    'id, &teacher_code, *school_id, first_name, last_name',
-    'email, role, approved, is_deleted, reset_token',
-    'reset_token_expires, created_at, updated_at, needs_sync'
+    'id, &teacher_code, *school_id, user_id, first_name, last_name',
+    'email, role, approved, department, is_deleted',
+    'created_at, updated_at, needs_sync'
   ].join(','),
 
   students_local: [
@@ -62,21 +62,21 @@ db.version(2).stores({
   // Attendance tracking
   attendance: [
     'id, *school_id, *class_id, *student_code, *teacher_code',
-    'date, status, notes, local_updated_at, server_updated_at',
+    'date, status, notes, local_updated_at, updated_at',
     'approved_by, conflict_version, is_deleted',
     '&[student_code+date+school_id], needs_sync'
   ].join(','),
 
   attendance_queue_local: [
     'id, *school_id, *teacher_code, date, payload',
-    'is_synced, sync_attempt_count, needs_sync', // ✅ added needs_sync
+    'status, server_processed_at, error_details, is_synced, sync_attempt_count, needs_sync',
     'created_at, updated_at'
   ].join(','),
 
   // Document management
   documents_local: [
     'id, *school_id, &file_path, file_name, file_type',
-    'mime_type, size, hash, is_downloaded, is_deleted',
+    'mime_type, size, hash, is_deleted',
     'created_at, updated_at, needs_sync'
   ].join(','),
 
@@ -109,6 +109,12 @@ db.version(2).stores({
     'raw_data_json, status, error_details, created_by',
     'needs_sync, is_deleted' // ✅ added both fields
   ].join(','),
+
+  usage_counters: [
+    'id, *school_id, &month_year',
+    'csv_exports, classes_created, teachers_created, attendance_records_marked',
+    'created_at, updated_at, needs_sync'
+  ].join(','),
 });
 
 // ---------------------------
@@ -124,6 +130,7 @@ const SYNCED_TABLES = [
   'document_links_local',
   'import_staging_local',
   'attendance_queue_local',
+  'usage_counters',
 ];
 
 // ---------------------------
@@ -149,6 +156,7 @@ db.on('ready', () => {
     { id: 9, table_name: 'attendance_queue_local', last_sync_at: null, error: null },
     { id: 10, table_name: 'audit_logs_local', last_sync_at: null, error: null },
     { id: 11, table_name: 'sync_queue', last_sync_at: null, error: null },
+    { id: 12, table_name: 'usage_counters', last_sync_at: null, error: null },
   ]).catch(() => { /* Ignore if already exists */ });
 });
 

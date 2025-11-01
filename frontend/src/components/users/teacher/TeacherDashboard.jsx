@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../..
 import AttendanceToolbar from './AttendanceToolbar';
 import AttendanceList from './AttendanceList';
 import ProfileModal from '../../shared/ProfileModal';
+import { Loader2 } from 'lucide-react'; // For loading spinner
 
 const TeacherDashboard = () => {
   const navigate = useNavigate();
@@ -23,11 +24,25 @@ const TeacherDashboard = () => {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [cloudAttendanceRecords, setCloudAttendanceRecords] = useState([]);
   const [loadingAttendance, setLoadingAttendance] = useState(true);
+  const [teacherName, setTeacherName] = useState('');
 
   // User-specific data from the auth store
   const schoolId = user?.profile?.school_id;
   const classId = user?.profile?.class_id; // Assuming class_id is part of teacher profile
   const teacherCode = user?.profile?.teacher_code;
+
+  // Effect to fetch teacher's name from local DB
+  useEffect(() => {
+    const fetchTeacherName = async () => {
+      if (teacherCode) {
+        const localTeacher = await db.teachers_local.where('teacher_code').equals(teacherCode).first();
+        if (localTeacher) {
+          setTeacherName(`${localTeacher.first_name || ''} ${localTeacher.last_name || ''}`.trim());
+        }
+      }
+    };
+    fetchTeacherName();
+  }, [teacherCode]);
 
   // Effect to trigger sync on component mount
   useEffect(() => {
@@ -39,7 +54,10 @@ const TeacherDashboard = () => {
   // Effect to fetch cloud attendance records and merge PII
   useEffect(() => {
     const fetchAttendance = async () => {
-      if (!schoolId || !classId) return;
+      if (!schoolId || !classId) {
+        setLoadingAttendance(false); // Ensure loading is false if no data to fetch
+        return;
+      }
       setLoadingAttendance(true);
       try {
         const formattedDate = format(selectedDate, 'yyyy-MM-dd');
@@ -236,7 +254,7 @@ const TeacherDashboard = () => {
       <header className="bg-white border-b shadow-sm sticky top-0 z-10">
         <div className="container mx-auto px-4">
           <div className="flex justify-between items-center py-4">
-            <h1 className="text-xl font-bold">Teacher Dashboard</h1>
+            <h1 className="text-xl font-bold">Teacher Dashboard {teacherName && `(${teacherName})`}</h1>
             <div className="flex items-center space-x-2">
               <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" size="sm">Profile</Button>
               <Button onClick={handleLogout} variant="outline">Logout</Button>

@@ -66,8 +66,7 @@ db.version(2).stores({
     'approved_by, conflict_version, is_deleted',
     '&[student_code+date+school_id], needs_sync'
   ].join(','),
-
-  attendance_queue_local: [
+    attendance_queue_local: [
     'id, *school_id, *teacher_code, date, payload',
     'status, server_processed_at, error_details, is_synced, sync_attempt_count, needs_sync',
     'created_at, updated_at'
@@ -129,7 +128,8 @@ const SYNCED_TABLES = [
   'documents_local',
   'document_links_local',
   'import_staging_local',
-  'attendance_queue_local',
+    'attendance_queue_local',
+
   'usage_counters',
 ];
 

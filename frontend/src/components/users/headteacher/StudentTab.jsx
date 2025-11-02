@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useStudents, useClasses } from '../../../hooks/useDexie';
+import useStudentStore from '../../../stores/studentStore';
+import { syncStudents } from '../../../components/services/syncService';
 import useAuthStore from '../../../stores/authStore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -12,7 +13,6 @@ import {
   TableCell,
 } from '../../../components/ui/Table';
 import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
-import { supabase } from '../../../utils/supabaseClient';
 import { db } from '../../../db';
 
 
@@ -20,171 +20,55 @@ const StudentTab = () => {
 
 
   const { schoolId } = useAuthStore();
-
-
-  const [cloudStudents, setCloudStudents] = useState([]);
-
-
+  const { students: cloudStudents, lastSync } = useStudentStore();
+  const [studentsWithPII, setStudentsWithPII] = useState([]);
   const [loading, setLoading] = useState(true);
-
-
   const [error, setError] = useState(null);
-
-
   const [searchQuery, setSearchQuery] = useState('');
-
-
-        const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-
-
-        const [selectedStudent, setSelectedStudent] = useState(null);
-
-
-        const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
-
-
-        const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-
-
-        const [studentToEdit, setStudentToEdit] = useState(null);
-
-
-      
-
-
-        useEffect(() => {
-
-
-          const fetchCloudStudents = async () => {
-
-
-            if (!schoolId) return;
-
-
-            setLoading(true);
-
-
-            setError(null);
-
-
-            try {
-
-
-              const { data, error } = await supabase
-
-
-                .from('students_cloud')
-
-
-                .select('id, student_code, class_id, status, enrolled_at, created_at, updated_at')
-
-
-                .eq('school_id', schoolId);
-
-
-      
-
-
-                      if (error) throw error;
-
-
-      
-
-
-              
-
-
-      
-
-
-                      // Fetch PII from local db.students_local and merge
-
-
-      
-
-
-                      const studentsWithPII = await Promise.all(data.map(async (cloudStudent) => {
-
-
-      
-
-
-                        const localStudent = await db.students_local.where('student_code').equals(cloudStudent.student_code).first();
-
-
-      
-
-
-                        return {
-
-
-      
-
-
-                          ...cloudStudent,
-
-
-      
-
-
-                          first_name: localStudent?.first_name || 'N/A',
-
-
-      
-
-
-                          last_name: localStudent?.last_name || 'N/A',
-
-
-      
-
-
-                        };
-
-
-      
-
-
-                      }));
-
-
-      
-
-
-                      setCloudStudents(studentsWithPII);
-
-
-      
-
-
-                    } catch (err) {
-
-
-              setError(err.message);
-
-
-              console.error('Error fetching cloud students:', err);
-
-
-            } finally {
-
-
-              setLoading(false);
-
-
-            }
-
-
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [selectedStudent, setSelectedStudent] = useState(null);
+  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [studentToEdit, setStudentToEdit] = useState(null);
+
+  useEffect(() => {
+    const startSync = () => {
+      const cleanup = syncStudents(schoolId);
+      return cleanup;
+    }
+    const cleanup = startSync();
+    return () => {
+      cleanup();
+    };
+  }, [schoolId]);
+
+  useEffect(() => {
+    const mergePii = async () => {
+      if (!cloudStudents.length) return;
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const studentsWithPIIData = await Promise.all(cloudStudents.map(async (cloudStudent) => {
+          const localStudent = await db.students_local.where('student_code').equals(cloudStudent.student_code).first();
+          return {
+            ...cloudStudent,
+            first_name: localStudent?.first_name || 'N/A',
+            last_name: localStudent?.last_name || 'N/A',
           };
+        }));
+        setStudentsWithPII(studentsWithPIIData);
+      } catch (err) {
+        setError(err.message);
+        console.error('Error merging PII:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
 
-
-      
-
-
-          fetchCloudStudents();
-
-
-        }, [schoolId, isEditModalOpen]); // Re-fetch when edit modal closes
+    mergePii();
+  }, [cloudStudents]);
 
 
       
@@ -289,25 +173,10 @@ const StudentTab = () => {
       
 
 
-        const filteredStudents = cloudStudents.filter(student =>
-
-
+  const filteredStudents = studentsWithPII.filter(student =>
     (student.student_code || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-
-
     (student.status || '').toLowerCase().includes(searchQuery.toLowerCase())
-
-
   );
-
-
-
-
-
-  if (loading) return <div>Loading students...</div>;
-
-
-  if (error) return <div>Error: {error}</div>;
 
 
 

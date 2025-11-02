@@ -1,5 +1,6 @@
-import { db } from '../db';
+import { db } from '../../db';
 import { supabase } from '../../utils/supabaseClient';
+import useStudentStore from '../../stores/studentStore';
 
 // Placeholder cloud API calls
 export const syncStagedImportsToCloud = async () => {
@@ -89,4 +90,35 @@ export const syncApprovedStudentsFromCloud = async (schoolId) => {
   } catch (error) {
     console.error('Failed to sync approved students:', error);
   }
+};
+
+export const syncStudents = (schoolId) => {
+  const { setStudents, setLastSync } = useStudentStore.getState();
+
+  const fetchAndSetStudents = async () => {
+    if (!schoolId) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('students_cloud')
+        .select('id, student_code, class_id, status, enrolled_at, created_at, updated_at')
+        .eq('school_id', schoolId);
+
+      if (error) throw error;
+
+      setStudents(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud students:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetStudents();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetStudents, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
 };

@@ -9,6 +9,7 @@ import { db } from '../../db';
 import useAuthStore from '../../stores/authStore';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../../utils/supabaseClient';
+import { incrementCsvExports, incrementClassesCreated, incrementTeachersCreated } from '../../utils/usageCounterHelpers';
 
 const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
   const { schoolId, user } = useAuthStore();
@@ -41,42 +42,194 @@ const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
             return;
           }
 
-          let processedData = results.data;
+          const importerRole = user?.profile?.role; // Get role from auth store
+          const isHeadteacher = importerRole === 'headteacher';
+          const studentStatus = isHeadteacher ? 'enrolled' : 'pending_approval';
 
-          // If importing teacher data, ensure 'approved' status is explicitly false
-          if (dataType === 'local_teacher_data') {
-            processedData = results.data.map(teacher => ({
-              ...teacher,
-              approved: false,
-            }));
+          let processedCount = 0;
+          let errorsEncountered = [];
+
+          for (const row of results.data) {
+            if (dataType === 'student') {
+              const { first_name, last_name, class_name } = row;
+
+              if (!first_name || !last_name || !class_name) {
+                errorsEncountered.push(`Skipping row due to missing required fields (first_name, last_name, or class_name): ${JSON.stringify(row)}`);
+                continue;
+              }
+
+              // 1. Find class_id from local classes store
+              const classRecord = await db.classes.where('name').equals(class_name).first();
+              if (!classRecord) {
+                errorsEncountered.push(`Skipping student ${first_name} ${last_name}: Class '${class_name}' not found.`);
+                continue;
+              }
+              const classId = classRecord.id;
+
+              // 2. Check for existing student in local db by first_name and last_name
+              let existingLocalStudent = await db.students_local
+                .where('[first_name+last_name]')
+                .equals([first_name, last_name])
+                .first();
+
+              let studentId = existingLocalStudent?.id || uuidv4();
+              let studentCode = existingLocalStudent?.student_code || uuidv4(); // Use UUID as student_code if new
+
+              const studentData = {
+                id: studentId,
+                school_id: schoolId,
+                class_id: classId,
+                student_code: studentCode,
+                first_name: first_name,
+                last_name: last_name,
+                status: studentStatus,
+                enrolled_at: new Date().toISOString(),
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                needs_sync: 1, // Mark for sync to cloud
+              };
+
+              try {
+                // Update/Insert into local Dexie DB
+                await db.students_local.put(studentData);
+
+                // Upsert to Supabase students_cloud
+                const { error: supabaseError } = await supabase
+                  .from('students_cloud')
+                  .upsert({
+                    id: studentData.id,
+                    school_id: studentData.school_id,
+                    class_id: studentData.class_id,
+                    student_code: studentData.student_code,
+                    status: studentData.status,
+                    enrolled_at: studentData.enrolled_at,
+                    created_at: studentData.created_at,
+                    updated_at: studentData.updated_at,
+                  }, { onConflict: 'student_code' }); // Conflict on student_code
+
+                if (supabaseError) throw supabaseError;
+                processedCount++;
+              } catch (err) {
+                errorsEncountered.push(`Error processing student ${first_name} ${last_name}: ${err.message}`);
+              }
+            } else if (dataType === 'class') {
+              const { name, grade, section, room, schedule } = row;
+              if (!name) {
+                errorsEncountered.push(`Skipping row due to missing required field 'name': ${JSON.stringify(row)}`);
+                continue;
+              }
+
+              let existingLocalClass = await db.classes.where('name').equals(name).first();
+              let classId = existingLocalClass?.id || uuidv4();
+
+              const classData = {
+                id: classId,
+                school_id: schoolId,
+                name: name,
+                grade: grade || null,
+                section: section || null,
+                room: room || null,
+                schedule: schedule || null,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                needs_sync: 1,
+              };
+
+              try {
+                await db.classes.put(classData);
+                const { error: supabaseError } = await supabase
+                  .from('classes')
+                  .upsert({
+                    id: classData.id,
+                    school_id: classData.school_id,
+                    name: classData.name,
+                    grade: classData.grade,
+                    section: classData.section,
+                    room: classData.room,
+                    schedule: classData.schedule,
+                    created_at: classData.created_at,
+                    updated_at: classData.updated_at,
+                  }, { onConflict: 'school_id,name' });
+
+                if (supabaseError) throw supabaseError;
+                processedCount++;
+              } catch (err) {
+                errorsEncountered.push(`Error processing class ${name}: ${err.message}`);
+              }
+            } else if (dataType === 'teacher') {
+              const { first_name, last_name, email, teacher_code, department } = row;
+
+              if (!first_name || !last_name || !teacher_code) {
+                errorsEncountered.push(`Skipping row due to missing required fields (first_name, last_name, or teacher_code): ${JSON.stringify(row)}`);
+                continue;
+              }
+
+              let existingLocalTeacher = await db.teachers_local
+                .where('teacher_code')
+                .equals(teacher_code)
+                .first();
+
+              let teacherId = existingLocalTeacher?.id || uuidv4();
+
+              const teacherData = {
+                id: teacherId,
+                school_id: schoolId,
+                teacher_code: teacher_code,
+                first_name: first_name,
+                last_name: last_name,
+                email: email || null,
+                role: 'teacher',
+                approved: isHeadteacher, // Headteacher imports are approved, teachers are pending
+                department: department || null,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                needs_sync: 1,
+              };
+
+              try {
+                await db.teachers_local.put(teacherData);
+                const { error: supabaseError } = await supabase
+                  .from('teachers_cloud')
+                  .upsert({
+                    id: teacherData.id,
+                    school_id: teacherData.school_id,
+                    teacher_code: teacherData.teacher_code,
+                    role: teacherData.role,
+                    approved: teacherData.approved,
+                    department: teacherData.department,
+                    created_at: teacherData.created_at,
+                    updated_at: teacherData.updated_at,
+                  }, { onConflict: 'teacher_code' });
+
+                if (supabaseError) throw supabaseError;
+                processedCount++;
+              } catch (err) {
+                errorsEncountered.push(`Error processing teacher ${first_name} ${last_name}: ${err.message}`);
+              }
+            }
           }
 
-          const rawDataJson = JSON.stringify(processedData);
-          const uploadTimestamp = new Date().toISOString();
-          const createdBy = user?.profile?.teacher_code; // Use teacher_code from user profile
-
-          if (!schoolId) {
-            toast.error('School ID not found. Cannot perform local import.');
-            setLoading(false);
-            return;
+          if (errorsEncountered.length > 0) {
+            toast.error(`Import finished with ${errorsEncountered.length} errors. Check console.`);
+            console.error('Import Errors:', errorsEncountered);
+          } else {
+            toast.success(`Successfully imported ${processedCount} ${dataType} records.`);
+            if (schoolId) {
+              incrementCsvExports(schoolId, processedCount); // Increment by number of processed records
+              if (dataType === 'class') {
+                incrementClassesCreated(schoolId, processedCount);
+              } else if (dataType === 'teacher') {
+                incrementTeachersCreated(schoolId, processedCount);
+              }
+            }
           }
 
-          const newRecordId = uuidv4();
-          await db.import_staging_local.add({
-            id: newRecordId,
-            school_id: schoolId,
-            upload_timestamp: uploadTimestamp,
-            data_type: dataType, // e.g., 'student', 'class'
-            raw_data_json: rawDataJson,
-            status: 'pending_sync', // Set to pending_sync to trigger Edge Function
-            error_details: null,
-            created_by: createdBy,
-            needs_sync: 1, // Mark for sync if applicable
-            is_deleted: 0,
-          });
+          // Trigger syncs for relevant stores
+          syncStudents(schoolId); // Assuming schoolId is passed to syncStudents
+          // syncTeachers(schoolId); // If teachers are imported
+          // syncClasses(schoolId); // If classes are imported
 
-          toast.success(`Local import for ${dataType} data staged. Syncing...`);
-          onImportSuccess(); // This will trigger syncService.syncAll in CsvImportsTab
+          onImportSuccess();
           onClose();
         },
         error: (err) => {

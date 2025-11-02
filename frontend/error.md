@@ -1,0 +1,1 @@
+Uncaught SyntaxError: The requested module '/src/services/syncService.js' does not provide an export named 'syncAttendance' (at TeacherDashboard.jsx:8:10)

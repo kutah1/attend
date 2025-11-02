@@ -61,10 +61,10 @@ db.version(2).stores({
 
   // Attendance tracking
   attendance: [
-    'id, *school_id, *class_id, *student_code, *teacher_code',
-    'date, status, notes, local_updated_at, updated_at',
+    'id, *school_id, *class_id, *student_id, *teacher_id',
+    'date, status, notes, local_updated_at, server_updated_at',
     'approved_by, conflict_version, is_deleted',
-    '&[student_code+date+school_id], needs_sync'
+    '&[student_id+date], needs_sync'
   ].join(','),
     attendance_queue_local: [
     'id, *school_id, *teacher_code, date, payload',

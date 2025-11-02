@@ -115,7 +115,7 @@ serve(async (req)=>{
             school_id: schoolId,
             student_code: studentCode,
             class_id: classId,
-            status: 'pending_approval', // Always pending approval
+            status: isHeadteacher ? 'enrolled' : 'pending_approval',
           });
           if (createError) results.errors.push(`Error creating student ${studentCode}: ${createError.message}`);
           else results.created++;

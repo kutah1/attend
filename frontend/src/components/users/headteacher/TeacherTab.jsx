@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { useTeachers } from '../../../hooks/useDexie';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import useTeacherStore from '../../../stores/teacherStore';
+import { syncTeachers } from '../../../components/services/syncService';
 import useAuthStore from '../../../stores/authStore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -12,13 +13,13 @@ import {
   TableCell,
 } from '../../../components/ui/Table';
 import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
-import { supabase } from '../../../utils/supabaseClient';
 import { db } from '../../../db';
 
 
 const TeacherTab = () => {
   const { schoolId } = useAuthStore();
-  const [cloudTeachers, setCloudTeachers] = useState([]);
+  const { teachers: cloudTeachers, lastSync } = useTeacherStore();
+  const [teachersWithPII, setTeachersWithPII] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -29,21 +30,25 @@ const TeacherTab = () => {
   const [teacherToEdit, setTeacherToEdit] = useState(null);
 
   useEffect(() => {
-    const fetchCloudTeachers = async () => {
-      if (!schoolId) return;
+    const startSync = () => {
+      const cleanup = syncTeachers(schoolId);
+      return cleanup;
+    }
+    const cleanup = startSync();
+    return () => {
+      cleanup();
+    };
+  }, [schoolId]);
+
+  useEffect(() => {
+    const mergePii = async () => {
+      if (!cloudTeachers.length) return;
+
       setLoading(true);
       setError(null);
+
       try {
-        const { data, error } = await supabase
-          .from('teachers_cloud')
-          .select('id, teacher_code, role, approved, department, created_at, updated_at')
-          .eq('school_id', schoolId)
-          .eq('approved', true); // Only approved teachers
-
-        if (error) throw error;
-
-        // Fetch PII from local db.teachers_local and merge
-        const teachersWithPII = await Promise.all(data.map(async (cloudTeacher) => {
+        const teachersWithPIIData = await Promise.all(cloudTeachers.map(async (cloudTeacher) => {
           const localTeacher = await db.teachers_local.where('teacher_code').equals(cloudTeacher.teacher_code).first();
           return {
             ...cloudTeacher,
@@ -52,19 +57,23 @@ const TeacherTab = () => {
             email: localTeacher?.email || 'N/A',
           };
         }));
-        setCloudTeachers(teachersWithPII);
+
+        if (JSON.stringify(teachersWithPIIData) !== JSON.stringify(teachersWithPII)) {
+          setTeachersWithPII(teachersWithPIIData);
+        }
+
       } catch (err) {
         setError(err.message);
-        console.error('Error fetching cloud teachers:', err);
+        console.error('Error merging PII:', err);
       } finally {
         setLoading(false);
       }
     };
 
-    fetchCloudTeachers();
-  }, [schoolId, isEditModalOpen]); // Re-fetch when edit modal closes
+    mergePii();
+  }, [cloudTeachers, teachersWithPII]);
 
-  const handleTeacherClick = async (teacherCode) => {
+  const handleTeacherClick = useCallback(async (teacherCode) => {
     try {
       const localTeacher = await db.teachers_local.where('teacher_code').equals(teacherCode).first();
       setSelectedTeacher(localTeacher);
@@ -72,9 +81,9 @@ const TeacherTab = () => {
     } catch (err) {
       console.error('Error fetching local teacher details:', err);
     }
-  };
+  }, []);
 
-  const handleEditClick = async (teacherId) => {
+  const handleEditClick = useCallback(async (teacherId) => {
     try {
       const localTeacher = await db.teachers_local.get(teacherId);
       setTeacherToEdit(localTeacher);
@@ -82,7 +91,7 @@ const TeacherTab = () => {
     } catch (err) {
       console.error('Error fetching local teacher for edit:', err);
     }
-  };
+  }, []);
 
   const handleSaveEdit = async (editedTeacher) => {
     try {
@@ -94,11 +103,11 @@ const TeacherTab = () => {
     }
   };
 
-  const filteredTeachers = cloudTeachers.filter(teacher =>
+  const filteredTeachers = useMemo(() => teachersWithPII.filter(teacher =>
     (teacher.first_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
     (teacher.last_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
     (teacher.email || '').toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  ), [teachersWithPII, searchQuery]);
 
   if (loading) return <div>Loading teachers...</div>;
   if (error) return <div>Error: {error}</div>;

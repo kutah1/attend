@@ -1,6 +1,10 @@
 import { db } from '../../db';
 import { supabase } from '../../utils/supabaseClient';
 import useStudentStore from '../../stores/studentStore';
+import useTeacherStore from '../../stores/teacherStore';
+import useApprovalStore from '../../stores/approvalStore';
+import useClassStore from '../../stores/classStore';
+import useAttendanceStore from '../../stores/attendanceStore';
 
 // Placeholder cloud API calls
 export const syncStagedImportsToCloud = async () => {
@@ -122,3 +126,127 @@ export const syncStudents = (schoolId) => {
   // Return a function to clear the interval
   return () => clearInterval(intervalId);
 };
+
+export const syncTeachers = (schoolId) => {
+  const { setTeachers, setLastSync } = useTeacherStore.getState();
+
+  const fetchAndSetTeachers = async () => {
+    if (!schoolId) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('teachers_cloud')
+        .select('id, teacher_code, role, approved, department, created_at, updated_at')
+        .eq('school_id', schoolId);
+
+      if (error) throw error;
+
+      setTeachers(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud teachers:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetTeachers();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetTeachers, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
+};
+
+export const syncApprovals = () => {
+  const { students } = useStudentStore.getState();
+  const { teachers } = useTeacherStore.getState();
+  const { setPendingStudents, setPendingTeachers } = useApprovalStore.getState();
+
+  const pendingStudents = students.filter(student => student.status === 'pending_approval');
+  const pendingTeachers = teachers.filter(teacher => teacher.approved === false);
+
+  setPendingStudents(pendingStudents);
+  setPendingTeachers(pendingTeachers);
+};
+
+export const syncClasses = (schoolId) => {
+  const { setClasses, setLastSync } = useClassStore.getState();
+
+  const fetchAndSetClasses = async () => {
+    if (!schoolId) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('classes')
+        .select('*')
+        .eq('school_id', schoolId);
+
+      if (error) throw error;
+
+      setClasses(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud classes:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetClasses();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetClasses, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
+};
+
+export const syncAttendance = (teacherId) => {
+  const { setAttendanceRecords, setLastSync } = useAttendanceStore.getState();
+
+  const fetchAndSetAttendance = async () => {
+    if (!teacherId) return;
+
+    try {
+      // First, get all unique class_ids associated with this teacher from the attendance table
+      const { data: teacherAttendance, error: attendanceError } = await supabase
+        .from('attendance')
+        .select('class_id')
+        .eq('teacher_id', teacherId)
+        .limit(1000); // Limit to avoid fetching too much data
+
+      if (attendanceError) throw attendanceError;
+
+      const classIds = [...new Set(teacherAttendance.map(record => record.class_id))];
+
+      if (classIds.length === 0) {
+        setAttendanceRecords([]);
+        setLastSync(new Date());
+        return;
+      }
+
+      // Then, fetch all attendance records for those class_ids
+      const { data, error } = await supabase
+        .from('attendance')
+        .select('id, student_id, class_id, date, status, notes, local_updated_at, server_updated_at, conflict_version')
+        .in('class_id', classIds);
+
+      if (error) throw error;
+
+      setAttendanceRecords(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud attendance:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetAttendance();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetAttendance, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
+};
+

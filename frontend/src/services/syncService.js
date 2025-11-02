@@ -3,6 +3,12 @@ import { supabase } from '../utils/supabaseClient';
 import ErrorHandler from '../utils/errorHandler';
 import { toast } from 'sonner';
 import { BehaviorSubject } from 'rxjs';
+import useStudentStore from '../stores/studentStore';
+import useTeacherStore from '../stores/teacherStore';
+import useApprovalStore from '../stores/approvalStore';
+import useClassStore from '../stores/classStore';
+import useAttendanceStore from '../stores/attendanceStore';
+import useUsageCounterStore from '../stores/usageCounterStore';
 
 // Sync status observable
 export const syncStatus = new BehaviorSubject({ 
@@ -68,6 +74,7 @@ class SyncService {
         this.syncTeachers(),
         this.syncAttendance(),
         this.syncStagedImports(),
+        this.syncUsageCounters(),
       ]);
       syncStatus.next({ status: 'syncing', progress: 75, error: null });
 
@@ -197,16 +204,65 @@ class SyncService {
 
   async pullUsageCounters(schoolId) {
     if (!schoolId) return;
+    const { setUsageCounters } = useUsageCounterStore.getState();
     try {
       const { data: usageCounters, error } = await supabase
         .from('usage_counters')
         .select('*')
         .eq('school_id', schoolId);
       if (error) throw error;
-      if (usageCounters.length > 0) await db.usage_counters.bulkPut(usageCounters);
+      if (usageCounters.length > 0) {
+        await db.usage_counters.bulkPut(usageCounters);
+        setUsageCounters(usageCounters);
+      }
       console.log(`[SyncService] Pulled ${usageCounters.length} usage counter records.`);
     } catch (error) {
       toast.error('Error pulling usage counters:', error);
+      throw error;
+    }
+  }
+
+  async syncUsageCounters() {
+    const { setUsageCounters } = useUsageCounterStore.getState();
+    try {
+      const usageCountersToSync = await db.usage_counters
+        .where('needs_sync')
+        .equals(1)
+        .toArray();
+
+      if (usageCountersToSync.length === 0) return;
+
+      for (const counter of usageCountersToSync) {
+        const { school_id, month_year, csv_exports, classes_created, teachers_created, attendance_records_marked } = counter;
+        
+        // Call the PostgreSQL function to atomically increment counters
+        const { error } = await supabase.rpc('increment_usage_counter', {
+          p_school_id: school_id,
+          p_month_year: month_year,
+          p_csv_exports_inc: csv_exports,
+          p_classes_inc: classes_created,
+          p_teachers_inc: teachers_created,
+          p_attendance_inc: attendance_records_marked,
+        });
+
+        if (error) throw error;
+
+        // Mark as synced in local DB and reset increments
+        await db.usage_counters.update(counter.id, {
+          needs_sync: 0,
+          csv_exports: 0,
+          classes_created: 0,
+          teachers_created: 0,
+          attendance_records_marked: 0,
+          updated_at: new Date().toISOString(),
+        });
+      }
+      toast.success(`Synced ${usageCountersToSync.length} usage counter updates.`);
+      // Refresh the store after sync
+      const updatedCounters = await db.usage_counters.toArray();
+      setUsageCounters(updatedCounters);
+    } catch (error) {
+      toast.error('Error syncing usage counters:', error);
       throw error;
     }
   }
@@ -636,3 +692,157 @@ class SyncService {
 
 // Export singleton instance
 export const syncService = new SyncService();
+
+export const syncStudents = (schoolId) => {
+  const { setStudents, setLastSync } = useStudentStore.getState();
+
+  const fetchAndSetStudents = async () => {
+    if (!schoolId) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('students_cloud')
+        .select('id, student_code, class_id, status, enrolled_at, created_at, updated_at')
+        .eq('school_id', schoolId);
+
+      if (error) throw error;
+
+      setStudents(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud students:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetStudents();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetStudents, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
+};
+
+export const syncTeachers = (schoolId) => {
+  const { setTeachers, setLastSync } = useTeacherStore.getState();
+
+  const fetchAndSetTeachers = async () => {
+    if (!schoolId) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('teachers_cloud')
+        .select('id, teacher_code, role, approved, department, created_at, updated_at')
+        .eq('school_id', schoolId);
+
+      if (error) throw error;
+
+      setTeachers(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud teachers:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetTeachers();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetTeachers, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
+};
+
+export const syncApprovals = () => {
+  const { students } = useStudentStore.getState();
+  const { teachers } = useTeacherStore.getState();
+  const { setPendingStudents, setPendingTeachers } = useApprovalStore.getState();
+
+  const pendingStudents = students.filter(student => student.status === 'pending_approval');
+  const pendingTeachers = teachers.filter(teacher => teacher.approved === false);
+
+  setPendingStudents(pendingStudents);
+  setPendingTeachers(pendingTeachers);
+};
+
+export const syncClasses = (schoolId) => {
+  const { setClasses, setLastSync } = useClassStore.getState();
+
+  const fetchAndSetClasses = async () => {
+    if (!schoolId) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('classes')
+        .select('*')
+        .eq('school_id', schoolId);
+
+      if (error) throw error;
+
+      setClasses(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud classes:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetClasses();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetClasses, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
+};
+
+export const syncAttendance = (teacherId) => {
+  const { setAttendanceRecords, setLastSync } = useAttendanceStore.getState();
+
+  const fetchAndSetAttendance = async () => {
+    if (!teacherId) return;
+
+    try {
+      // First, get all unique class_ids associated with this teacher from the attendance table
+      const { data: teacherAttendance, error: attendanceError } = await supabase
+        .from('attendance')
+        .select('class_id')
+        .eq('teacher_id', teacherId)
+        .limit(1000); // Limit to avoid fetching too much data
+
+      if (attendanceError) throw attendanceError;
+
+      const classIds = [...new Set(teacherAttendance.map(record => record.class_id))];
+
+      if (classIds.length === 0) {
+        setAttendanceRecords([]);
+        setLastSync(new Date());
+        return;
+      }
+
+      // Then, fetch all attendance records for those class_ids
+      const { data, error } = await supabase
+        .from('attendance')
+        .select('id, student_id, class_id, date, status, notes, local_updated_at, server_updated_at, conflict_version')
+        .in('class_id', classIds);
+
+      if (error) throw error;
+
+      setAttendanceRecords(data);
+      setLastSync(new Date());
+    } catch (err) {
+      console.error('Error fetching cloud attendance:', err);
+    }
+  };
+
+  // Initial fetch
+  fetchAndSetAttendance();
+
+  // Poll for updates every 5 seconds
+  const intervalId = setInterval(fetchAndSetAttendance, 5000);
+
+  // Return a function to clear the interval
+  return () => clearInterval(intervalId);
+};

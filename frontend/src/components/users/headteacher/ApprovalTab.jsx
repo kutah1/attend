@@ -3,6 +3,10 @@ import { toast } from 'sonner';
 import { supabase } from '../../../utils/supabaseClient';
 import { db } from '../../../db'; // Import db for local PII
 import useAuthStore from '../../../stores/authStore';
+import useStudentStore from '../../../stores/studentStore';
+import useTeacherStore from '../../../stores/teacherStore';
+import useApprovalStore from '../../../stores/approvalStore';
+import { syncApprovals } from '../../../components/services/syncService';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/Card';
 import {
   Table,
@@ -20,66 +24,57 @@ import { Loader2 } from 'lucide-react'; // For loading spinner
 
 const ApprovalTab = ({ classes = [] }) => {
   const { schoolId } = useAuthStore();
-  const [pendingApprovals, setPendingApprovals] = useState([]);
+  const { pendingTeachers, pendingStudents } = useApprovalStore();
   const [loading, setLoading] = useState(true);
   const [processingIds, setProcessingIds] = useState(new Set());
   const [reviewingItem, setReviewingItem] = useState(null); // Can be teacher or student
 
+  const students = useStudentStore(state => state.students);
+  const teachers = useTeacherStore(state => state.teachers);
+
   useEffect(() => {
-    const fetchPendingApprovals = async () => {
-      if (!schoolId) return;
+    syncApprovals();
+  }, [students, teachers]);
+
+  const [pendingTeachersWithPII, setPendingTeachersWithPII] = useState([]);
+  const [pendingStudentsWithPII, setPendingStudentsWithPII] = useState([]);
+
+  useEffect(() => {
+    const mergePii = async () => {
       setLoading(true);
-      try {
-        // Fetch pending teachers
-        const { data: teachersData, error: teachersError } = await supabase
-          .from('teachers_cloud')
-          .select('id, teacher_code, role, approved, department, created_at, updated_at')
-          .eq('school_id', schoolId)
-          .eq('approved', false);
-        if (teachersError) throw teachersError;
+      const teacherPromises = pendingTeachers.map(async (teacher) => {
+        const localTeacher = await db.teachers_local.where('teacher_code').equals(teacher.teacher_code).first();
+        return {
+          ...teacher,
+          type: 'teacher',
+          name: `${localTeacher?.first_name || ''} ${localTeacher?.last_name || ''}`.trim(),
+          email: localTeacher?.email || 'N/A',
+          code: teacher.teacher_code,
+          requestedDate: teacher.created_at,
+        };
+      });
 
-        const pendingTeachers = await Promise.all(teachersData.map(async (teacher) => {
-          const localTeacher = await db.teachers_local.where('teacher_code').equals(teacher.teacher_code).first();
-          return {
-            ...teacher,
-            type: 'teacher',
-            name: `${localTeacher?.first_name || ''} ${localTeacher?.last_name || ''}`.trim(),
-            email: localTeacher?.email || 'N/A',
-            code: teacher.teacher_code,
-            requestedDate: teacher.created_at,
-          };
-        }));
+      const studentPromises = pendingStudents.map(async (student) => {
+        const localStudent = await db.students_local.where('student_code').equals(student.student_code).first();
+        return {
+          ...student,
+          type: 'student',
+          name: `${localStudent?.first_name || ''} ${localStudent?.last_name || ''}`.trim(),
+          code: student.student_code,
+          requestedDate: student.created_at,
+        };
+      });
 
-        // Fetch pending students
-        const { data: studentsData, error: studentsError } = await supabase
-          .from('students_cloud')
-          .select('id, student_code, class_id, status, enrolled_at, created_at, updated_at')
-          .eq('school_id', schoolId)
-          .eq('status', 'pending_approval');
-        if (studentsError) throw studentsError;
+      const [resolvedTeachers, resolvedStudents] = await Promise.all([Promise.all(teacherPromises), Promise.all(studentPromises)]);
 
-        const pendingStudents = await Promise.all(studentsData.map(async (student) => {
-          const localStudent = await db.students_local.where('student_code').equals(student.student_code).first();
-          return {
-            ...student,
-            type: 'student',
-            name: `${localStudent?.first_name || ''} ${localStudent?.last_name || ''}`.trim(),
-            code: student.student_code,
-            requestedDate: student.created_at,
-          };
-        }));
+      setPendingTeachersWithPII(resolvedTeachers.sort((a, b) => new Date(a.requestedDate) - new Date(b.requestedDate)));
+      setPendingStudentsWithPII(resolvedStudents.sort((a, b) => new Date(a.requestedDate) - new Date(b.requestedDate)));
 
-        setPendingApprovals([...pendingTeachers, ...pendingStudents].sort((a, b) => new Date(a.requestedDate) - new Date(b.requestedDate)));
-      } catch (err) {
-        toast.error(`Failed to fetch pending approvals: ${err.message}`);
-        console.error('Error fetching pending approvals:', err);
-      } finally {
-        setLoading(false);
-      }
+      setLoading(false);
     };
 
-    fetchPendingApprovals();
-  }, [schoolId, processingIds]); // Re-fetch when processingIds changes
+    mergePii();
+  }, [pendingTeachers, pendingStudents]);
 
   const handleOpenDialog = (item) => {
     setReviewingItem(item);
@@ -157,28 +152,66 @@ const ApprovalTab = ({ classes = [] }) => {
         <CardTitle>Pending Approvals</CardTitle>
       </CardHeader>
       <CardContent>
-        {pendingApprovals.length === 0 ? (
-          <p className="text-sm text-gray-500">No pending approvals.</p>
+        <h3 class="text-lg font-medium mb-4">Pending Teachers</h3>
+        {pendingTeachersWithPII.length === 0 ? (
+          <p className="text-sm text-gray-500">No pending teachers.</p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Type</TableHead>
                 <TableHead>Code</TableHead>
                 <TableHead>Name</TableHead>
-                <TableHead>Email/Class ID</TableHead>
+                <TableHead>Email</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Requested Date</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {pendingApprovals.map((item) => (
+              {pendingTeachersWithPII.map((item) => (
                 <TableRow key={item.id}>
-                  <TableCell>{item.type === 'teacher' ? 'Teacher' : 'Student'}</TableCell>
                   <TableCell>{item.code}</TableCell>
                   <TableCell>{item.name}</TableCell>
-                  <TableCell>{item.type === 'teacher' ? item.email : item.class_id}</TableCell>
+                  <TableCell>{item.email}</TableCell>
+                  <TableCell>{item.status || 'Pending'}</TableCell>
+                  <TableCell>{new Date(item.requestedDate).toLocaleDateString()}</TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenDialog(item)}
+                      disabled={processingIds.has(item.id)}
+                    >
+                      {processingIds.has(item.id) ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Review'}
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+
+        <h3 class="text-lg font-medium mt-8 mb-4">Pending Students</h3>
+        {pendingStudentsWithPII.length === 0 ? (
+          <p className="text-sm text-gray-500">No pending students.</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Code</TableHead>
+                <TableHead>Name</TableHead>
+                <TableHead>Class ID</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Requested Date</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pendingStudentsWithPII.map((item) => (
+                <TableRow key={item.id}>
+                  <TableCell>{item.code}</TableCell>
+                  <TableCell>{item.name}</TableCell>
+                  <TableCell>{item.class_id}</TableCell>
                   <TableCell>{item.status || 'Pending'}</TableCell>
                   <TableCell>{new Date(item.requestedDate).toLocaleDateString()}</TableCell>
                   <TableCell className="text-right">

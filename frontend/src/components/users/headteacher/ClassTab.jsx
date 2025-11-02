@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { useClasses } from '../../../hooks/useDexie';
+import React, { useState, useEffect } from 'react';
+import useClassStore from '../../../stores/classStore';
+import { syncClasses } from '../../../components/services/syncService';
 import useAuthStore from '../../../stores/authStore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../ui/Card';
 import { Button } from '../../ui/Button';
@@ -17,15 +18,21 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { toast } from 'sonner';
 import { supabase } from '../../../utils/supabaseClient';
 import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
+import { incrementClassesCreated } from '../../../utils/usageCounterHelpers';
 
 
 const ClassTab = () => {
   const { schoolId } = useAuthStore();
-  const classes = useClasses(schoolId) || [];
+  const { classes } = useClassStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newClassName, setNewClassName] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const cleanup = syncClasses(schoolId);
+    return cleanup;
+  }, [schoolId]);
 
   const filteredClasses = classes.filter(cls =>
     (cls.name || '').toLowerCase().includes(searchQuery.toLowerCase())
@@ -45,6 +52,9 @@ const ClassTab = () => {
 
       // Local update will happen via sync service
       toast.success(`Class '${newClassName}' added successfully!`);
+      if (schoolId) {
+        incrementClassesCreated(schoolId);
+      }
       setNewClassName('');
       setIsAddModalOpen(false);
     } catch (error) {

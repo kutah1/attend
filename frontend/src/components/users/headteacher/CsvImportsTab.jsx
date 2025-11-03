@@ -32,21 +32,21 @@ const CsvImportsTab = () => {
           <div className="flex flex-col space-y-2">
             <h3 className="text-lg font-semibold">Students</h3>
             <p className="text-sm text-gray-500">Import new student records or update existing ones.</p>
-            <Button onClick={() => setIsStudentImportModalOpen(true)} variant="outline">Import Students CSV</Button>
+            <Button onClick={() => setIsLocalImportModalOpen(true)} variant="outline">Import Students CSV</Button>
           </div>
 
           {/* Class Import */}
           <div className="flex flex-col space-y-2">
             <h3 className="text-lg font-semibold">Classes</h3>
             <p className="text-sm text-gray-500">Import new class records or update existing ones.</p>
-            <Button onClick={() => setIsClassImportModalOpen(true)} variant="outline">Import Classes CSV</Button>
+            <Button onClick={() => setIsLocalClassImportModalOpen(true)} variant="outline">Import Classes CSV</Button>
           </div>
 
           {/* Teacher Import */}
           <div className="flex flex-col space-y-2">
             <h3 className="text-lg font-semibold">Teachers</h3>
             <p className="text-sm text-gray-500">Import new teacher records or update existing ones.</p>
-            <Button onClick={() => setIsTeacherImportModalOpen(true)} variant="outline">Import Teachers CSV</Button>
+            <Button onClick={() => setIsLocalTeacherImportModalOpen(true)} variant="outline">Import Teachers CSV</Button>
           </div>
         </div>
 

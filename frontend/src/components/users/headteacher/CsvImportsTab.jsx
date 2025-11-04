@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import SmartCSVImporter from '../../shared/SmartCSVImporter';
-import LocalCSVImporter from '../../shared/LocalCSVImporter';
+import NewLocalStudentImporter from '../../shared/NewLocalStudentImporter';
 
 const CsvImportsTab = () => {
-
+  const [isStudentImporterOpen, setIsStudentImporterOpen] = useState(false);
 
   return (
     <Card>
@@ -45,7 +45,7 @@ const CsvImportsTab = () => {
           <div className="flex flex-col space-y-2">
             <h3 className="text-lg font-semibold">Students</h3>
             <p className="text-sm text-gray-500">Import student data directly to local database (e.g., for offline use).</p>
-            <Button  variant="outline">Perform Local Student Import</Button>
+            <Button  variant="outline" onClick={() => setIsStudentImporterOpen(true)}>Perform Local Student Import</Button>
           </div>
           {/* Local Class Import */}
           <div className="flex flex-col space-y-2">
@@ -62,6 +62,15 @@ const CsvImportsTab = () => {
         </div>
 
       </CardContent>
+      {isStudentImporterOpen && (
+        <NewLocalStudentImporter
+          open={isStudentImporterOpen}
+          onClose={() => setIsStudentImporterOpen(false)}
+          onImportSuccess={() => {
+            // Optionally, you can add logic here to refresh data
+          }}
+        />
+      )}
     </Card>
   );
 };

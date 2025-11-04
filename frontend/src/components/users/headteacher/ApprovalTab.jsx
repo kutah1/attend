@@ -152,7 +152,7 @@ const ApprovalTab = ({ classes = [] }) => {
         <CardTitle>Pending Approvals</CardTitle>
       </CardHeader>
       <CardContent>
-        <h3 class="text-lg font-medium mb-4">Pending Teachers</h3>
+        <h3 className="text-lg font-medium mb-4">Pending Teachers</h3>
         {pendingTeachersWithPII.length === 0 ? (
           <p className="text-sm text-gray-500">No pending teachers.</p>
         ) : (
@@ -191,7 +191,7 @@ const ApprovalTab = ({ classes = [] }) => {
           </Table>
         )}
 
-        <h3 class="text-lg font-medium mt-8 mb-4">Pending Students</h3>
+        <h3 className="text-lg font-medium mt-8 mb-4">Pending Students</h3>
         {pendingStudentsWithPII.length === 0 ? (
           <p className="text-sm text-gray-500">No pending students.</p>
         ) : (

@@ -12,7 +12,6 @@ import {
   TableRow,
   TableCell,
 } from '../../../components/ui/Table';
-import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
 import { db } from '../../../db';
 
 
@@ -128,7 +127,6 @@ const TeacherTab = () => {
             className="max-w-sm border border-slate-200 rounded-md px-3 py-2 text-sm"
           />
           <div className="space-x-2">
-            <Button onClick={() => setIsImportModalOpen(true)}>Import Teachers (CSV)</Button>
             <Button>Add Teacher</Button>
           </div>
         </div>
@@ -177,29 +175,8 @@ const TeacherTab = () => {
         </Table>
       </CardContent>
 
-      {isDetailModalOpen && selectedTeacher && (
-        <TeacherDetailModal
-          teacher={selectedTeacher}
-          onClose={() => setIsDetailModalOpen(false)}
-        />
-      )}
 
-      {isEditModalOpen && teacherToEdit && (
-        <TeacherEditModal
-          teacher={teacherToEdit}
-          onClose={() => setIsEditModalOpen(false)}
-          onSave={handleSaveEdit}
-        />
-      )}
 
-      <LocalCSVImporter
-        open={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        dataType="teacher"
-        onImportSuccess={() => {
-          setIsImportModalOpen(false);
-        }}
-      />
     </Card>
   );
 };

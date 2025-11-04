@@ -81,6 +81,22 @@ const NewLocalStudentImporter = ({ open, onClose, onImportSuccess }) => {
 
             try {
               await db.students_local.put(studentData);
+
+              // Stage the new record for processing
+              const user = useAuthStore.getState().user;
+              const stagingRecord = {
+                id: uuidv4(),
+                school_id: schoolId,
+                upload_timestamp: new Date().toISOString(),
+                data_type: 'local_student',
+                raw_data_json: JSON.stringify([studentData]),
+                status: 'pending_sync',
+                created_by: user?.profile?.teacher_code || 'system',
+                needs_sync: 1,
+                is_deleted: 0,
+              };
+              await db.import_staging_local.add(stagingRecord);
+
               processedCount++;
             } catch (err) {
               errorsEncountered.push(`Error processing student ${first_name} ${last_name}: ${err.message}`);

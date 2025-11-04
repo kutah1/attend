@@ -1,1 +1,2 @@
-Uncaught SyntaxError: The requested module '/src/services/syncService.js' does not provide an export named 'syncAttendance' (at TeacherDashboard.jsx:8:10)
+NewLocalStudentImporter.jsx:100 Uncaught (in promise) 
+DexieError2 {name: 'SchemaError', message: 'KeyPath [first_name+last_name] on object store students_local is not indexed', inner: null}

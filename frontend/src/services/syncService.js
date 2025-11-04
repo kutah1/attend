@@ -359,7 +359,7 @@ class SyncService {
         if (!serverTimestamp || new Date(student.local_updated_at) > serverTimestamp) {
           try {
             // Remove local-only fields before sync
-            const { needs_sync: _, ...syncData } = student;
+            const { needs_sync: _, first_name, last_name, ...syncData } = student;
 
             await supabase
               .from('students_cloud')

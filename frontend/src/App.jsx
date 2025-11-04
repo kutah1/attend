@@ -11,7 +11,7 @@ import TeacherDashboard from './components/users/teacher/TeacherDashboard';
 import NetworkStatus from './components/shared/NetworkStatus';
 import { ProtectedRoute, PublicRoute } from './components/Authentication/ProtectedRoute';
 import { checkDatabaseState, cleanExpiredRecords } from './utils/dbChecker';
-import { localSyncService } from './services/localSyncService';
+import { syncService } from './services/syncService';
 import useAuthStore from './stores/authStore';
 import { toast } from 'sonner';
 
@@ -41,15 +41,15 @@ const App = () => {
 
   useEffect(() => {
     if (isAuthenticated && schoolId) {
-      toast.info('User authenticated, initiating local sync...');
-      localSyncService.syncAllLocal(schoolId);
+      toast.info('User authenticated, initiating cloud sync...');
+      syncService.syncAll(schoolId);
     }
   }, [isAuthenticated, schoolId]);
 
   useEffect(() => {
     if (dbState === 'empty' && isAuthenticated && schoolId) {
-      toast.info('Local DB is empty, initiating initial local sync...');
-      localSyncService.syncAllLocal(schoolId);
+      toast.info('Local DB is empty, initiating initial cloud sync...');
+      syncService.syncAll(schoolId);
     }
   }, [dbState, isAuthenticated, schoolId]);
 

@@ -73,6 +73,22 @@ const NewLocalClassImporter = ({ open, onClose, onImportSuccess }) => {
 
             try {
               await db.classes.put(classData);
+
+              // Stage the new record for processing
+              const user = useAuthStore.getState().user;
+              const stagingRecord = {
+                id: uuidv4(),
+                school_id: schoolId,
+                upload_timestamp: new Date().toISOString(),
+                data_type: 'local_class',
+                raw_data_json: JSON.stringify([classData]),
+                status: 'pending_sync',
+                created_by: user?.profile?.teacher_code || 'system',
+                needs_sync: 1,
+                is_deleted: 0,
+              };
+              await db.import_staging_local.add(stagingRecord);
+
               processedCount++;
             } catch (err) {
               errorsEncountered.push(`Error processing class ${name}: ${err.message}`);

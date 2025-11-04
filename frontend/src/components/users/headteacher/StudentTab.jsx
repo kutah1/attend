@@ -230,7 +230,6 @@ const StudentTab = () => {
           <div className="space-x-2">
 
 
-            <Button onClick={() => setIsImportModalOpen(true)}>Import Students (CSV)</Button>
 
 
             <Button>Add Student</Button>
@@ -422,36 +421,7 @@ const StudentTab = () => {
                                                       
 
 
-                                                            <LocalCSVImporter
-
-
-                                                              open={isImportModalOpen}
-
-
-                                                              onClose={() => setIsImportModalOpen(false)}
-
-
-                                                              dataType="student"
-
-
-                                                              onImportSuccess={() => {
-
-
-                                                                setIsImportModalOpen(false);
-
-
-                                                                // Re-fetch cloud students after import to reflect changes
-
-
-                                                                // This will be handled by the useEffect dependency on schoolId, but we can trigger it manually if needed.
-
-
-                                                              }}
-
-
-                                                            />
-
-
+                                                            
                                                           </Card>
 
 

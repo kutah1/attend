@@ -17,7 +17,6 @@ import { Label } from '../../ui/Label';
 import * as Dialog from '@radix-ui/react-dialog';
 import { toast } from 'sonner';
 import { supabase } from '../../../utils/supabaseClient';
-import LocalCSVImporter from '../../../components/shared/LocalCSVImporter';
 import { incrementClassesCreated } from '../../../utils/usageCounterHelpers';
 
 
@@ -89,7 +88,6 @@ const ClassTab = () => {
             className="max-w-sm"
           />
           <div className="space-x-2">
-            <Button onClick={() => setIsImportModalOpen(true)}>Import Classes (CSV)</Button>
             <Button onClick={() => setIsAddModalOpen(true)}>Add Class</Button>
           </div>
         </div>

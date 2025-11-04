@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { supabase } from '../../utils/supabaseClient';
 import useAuthStore from '../../stores/authStore';
 
-const SmartCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
+const SmartCSVImporter = ({ open, onClose, dataType, onImportSuccess, onHybridImport }) => {
   const { schoolId } = useAuthStore();
   const [csvData, setCsvData] = useState([]);
   const [fileName, setFileName] = useState('');
@@ -41,22 +41,26 @@ const SmartCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
 
     setLoading(true);
     try {
-      // Call the intelligent merge Edge Function
-      const { data, error } = await supabase.functions.invoke('process-smart-import', {
-        body: {
-          schoolId: schoolId,
-          dataType: dataType,
-          csvData: csvData,
-        },
-      });
+      if (onHybridImport) {
+        await onHybridImport(csvData); // CsvImportsTab will handle toasts, closing, and onImportSuccess
+      } else {
+        // Original cloud import logic
+        const { data, error } = await supabase.functions.invoke('process-smart-import', {
+          body: {
+            schoolId: schoolId,
+            dataType: dataType,
+            csvData: csvData,
+          },
+        });
 
-      if (error) {
-        throw new Error(data?.error || error.message);
+        if (error) {
+          throw new Error(data?.error || error.message);
+        }
+
+        toast.success(data.message || 'Import completed successfully!');
+        onImportSuccess();
+        onClose();
       }
-
-      toast.success(data.message || 'Import completed successfully!');
-      onImportSuccess();
-      onClose();
     } catch (error) {
       console.error('Smart CSV Import error:', error);
       toast.error(error.message || 'Failed to import data.');

@@ -155,7 +155,6 @@ const ReportTab = () => {
         : 0),
     }));
 
-    console.log('newChartData:', newChartData);
     setChartData(newChartData);
 
   }, [schoolId, allAttendance, allStudents, allTeachers, allClasses]);

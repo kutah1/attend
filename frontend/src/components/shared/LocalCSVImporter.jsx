@@ -188,20 +188,6 @@ const LocalCSVImporter = ({ open, onClose, dataType, onImportSuccess }) => {
 
               try {
                 await db.teachers_local.put(teacherData);
-                const { error: supabaseError } = await supabase
-                  .from('teachers_cloud')
-                  .upsert({
-                    id: teacherData.id,
-                    school_id: teacherData.school_id,
-                    teacher_code: teacherData.teacher_code,
-                    role: teacherData.role,
-                    approved: teacherData.approved,
-                    department: teacherData.department,
-                    created_at: teacherData.created_at,
-                    updated_at: teacherData.updated_at,
-                  }, { onConflict: 'teacher_code' });
-
-                if (supabaseError) throw supabaseError;
                 processedCount++;
               } catch (err) {
                 errorsEncountered.push(`Error processing teacher ${first_name} ${last_name}: ${err.message}`);

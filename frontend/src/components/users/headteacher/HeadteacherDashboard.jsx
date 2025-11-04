@@ -55,6 +55,7 @@ const HeadteacherDashboard = () => {
     { value: 'classes', label: 'Classes' },
     { value: 'reports', label: 'Reports' },
     { value: 'approvals', label: 'Approvals' },
+    { value: 'csv_imports', label: 'CSV Imports' },
   ];
 
   return (
@@ -116,6 +117,9 @@ const HeadteacherDashboard = () => {
           </Tabs.Content>
           <Tabs.Content value="approvals" className="py-4">
             <ApprovalTab classes={classes} />
+          </Tabs.Content>
+          <Tabs.Content value="csv_imports" className="py-4">
+            <CsvImportsTab />
           </Tabs.Content>
         </Tabs.Root>
       </main>

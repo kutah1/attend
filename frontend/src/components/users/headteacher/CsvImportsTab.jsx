@@ -3,9 +3,13 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../..
 import { Button } from '../../../components/ui/Button';
 import SmartCSVImporter from '../../shared/SmartCSVImporter';
 import NewLocalStudentImporter from '../../shared/NewLocalStudentImporter';
+import NewLocalTeacherImporter from '../../shared/NewLocalTeacherImporter';
+import NewLocalClassImporter from '../../shared/NewLocalClassImporter';
 
 const CsvImportsTab = () => {
   const [isStudentImporterOpen, setIsStudentImporterOpen] = useState(false);
+  const [isTeacherImporterOpen, setIsTeacherImporterOpen] = useState(false);
+  const [isClassImporterOpen, setIsClassImporterOpen] = useState(false);
 
   return (
     <Card>
@@ -51,13 +55,13 @@ const CsvImportsTab = () => {
           <div className="flex flex-col space-y-2">
             <h3 className="text-lg font-semibold">Classes</h3>
             <p className="text-sm text-gray-500">Import class data directly to local database (e.g., for offline use).</p>
-            <Button  variant="outline">Perform Local Class Import</Button>
+            <Button  variant="outline" onClick={() => setIsClassImporterOpen(true)}>Perform Local Class Import</Button>
           </div>
           {/* Local Teacher Import */}
           <div className="flex flex-col space-y-2">
             <h3 className="text-lg font-semibold">Teachers</h3>
             <p className="text-sm text-gray-500">Import teacher data directly to local database (e.g., for offline use).</p>
-            <Button  variant="outline">Perform Local Teacher Import</Button>
+            <Button  variant="outline" onClick={() => setIsTeacherImporterOpen(true)}>Perform Local Teacher Import</Button>
           </div>
         </div>
 
@@ -66,6 +70,24 @@ const CsvImportsTab = () => {
         <NewLocalStudentImporter
           open={isStudentImporterOpen}
           onClose={() => setIsStudentImporterOpen(false)}
+          onImportSuccess={() => {
+            // Optionally, you can add logic here to refresh data
+          }}
+        />
+      )}
+      {isTeacherImporterOpen && (
+        <NewLocalTeacherImporter
+          open={isTeacherImporterOpen}
+          onClose={() => setIsTeacherImporterOpen(false)}
+          onImportSuccess={() => {
+            // Optionally, you can add logic here to refresh data
+          }}
+        />
+      )}
+      {isClassImporterOpen && (
+        <NewLocalClassImporter
+          open={isClassImporterOpen}
+          onClose={() => setIsClassImporterOpen(false)}
           onImportSuccess={() => {
             // Optionally, you can add logic here to refresh data
           }}

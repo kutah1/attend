@@ -34,7 +34,7 @@ function addSyncHooks(table) {
 // ---------------------------
 // Version 2 schema
 // ---------------------------
-db.version(2).stores({
+db.version(3).stores({
   // Core tables with optimistic locking
   schools: [
     'id, &slug, name, plan_code, is_deleted',
@@ -62,9 +62,10 @@ db.version(2).stores({
   // Attendance tracking
   attendance: [
     'id, *school_id, *class_id, *student_id, *teacher_id',
+    'class_name, student_fname, student_lname, student_code, teacher_code',
     'date, status, notes, local_updated_at, server_updated_at',
-    'approved_by, conflict_version, is_deleted',
-    '&[student_id+date], needs_sync'
+    'approved_by, is_deleted',
+    '&[student_code+date], needs_sync'
   ].join(','),
     attendance_queue_local: [
     'id, *school_id, *teacher_code, date, payload',

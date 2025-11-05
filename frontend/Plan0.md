@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS public.classes (
     name text NOT NULL, grade text, section text, room text, schedule text,
     is_deleted boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    local_updated_at timestamptz,
+    server_updated_at timestamptz,
     UNIQUE (school_id, name)
 );
 CREATE INDEX IF NOT EXISTS idx_classes_school ON public.classes(school_id);
@@ -92,24 +94,27 @@ CREATE INDEX IF NOT EXISTS idx_students_school ON public.students_cloud(school_i
 
 CREATE TABLE IF NOT EXISTS public.attendance (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    class_name text,
+    student_code text,
+    teacher_code text,
     date date NOT NULL,
     status text NOT NULL,
     notes text,
-    local_updated_at timestamptz NOT NULL,
-    server_updated_at timestamptz NOT NULL DEFAULT now(),
-    is_deleted boolean NOT NULL DEFAULT false,
+    local_updated_at timestamptz,
+    server_updated_at timestamptz DEFAULT now(),
+    is_deleted boolean DEFAULT false,
     
     -- Foreign Key Relationships
-    student_id uuid NOT NULL REFERENCES public.students_cloud(id) ON DELETE CASCADE,
-    class_id uuid NOT NULL REFERENCES public.classes(id) ON DELETE CASCADE,
-    teacher_id uuid NOT NULL REFERENCES public.teachers_cloud(id) ON DELETE CASCADE,
-    school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,
+    student_id uuid REFERENCES public.students_cloud(id) ON DELETE CASCADE,
+    class_id uuid REFERENCES public.classes(id) ON DELETE CASCADE,
+    teacher_id uuid REFERENCES public.teachers_cloud(id) ON DELETE CASCADE,
+    school_id uuid REFERENCES public.schools(id) ON DELETE CASCADE,
     
     -- The user who approved a potential change, if any
     approved_by uuid REFERENCES public.teachers_cloud(id) ON DELETE SET NULL,
 
     -- Unique constraint to prevent duplicate attendance records for the same student on the same day
-    UNIQUE(student_id, date)
+    UNIQUE(student_code, date, school_id)
 );
 CREATE INDEX IF NOT EXISTS idx_attendance_student_date ON public.attendance(student_code, date);
 
@@ -177,95 +182,6 @@ BEGIN
         updated_at = now();
 END;
 $$;
-
-
-
-Group 4: Row-Level Security Policies 🔒
-This is the most critical group, ensuring all RLS policies use the correct USING vs. WITH CHECK syntax and enforce the role logic.
-SQL
--- 4. ROW-LEVEL SECURITY POLICIES
-
--- Enable RLS on all relevant tables
-ALTER TABLE public.schools ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.teachers_cloud ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.students_cloud ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.attendance ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.attendance_queue ENABLE ROW LEVEL SECURITY; -- NEW
-ALTER TABLE public.classes ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.usage_counters ENABLE ROW LEVEL SECURITY;
-
--- 1. SCHOOLS & USAGE_COUNTERS (Admin Read All / School Read Self)
-DROP POLICY IF EXISTS schools_read_policy ON public.schools;
-CREATE POLICY schools_read_policy ON public.schools FOR SELECT
-USING ((id = public.get_auth_school_id()) OR (public.get_auth_user_role() = 'admin'));
-
-DROP POLICY IF EXISTS usage_counters_read_policy ON public.usage_counters;
-CREATE POLICY usage_counters_read_policy ON public.usage_counters FOR SELECT
-USING ((school_id = public.get_auth_school_id()) OR (public.get_auth_user_role() = 'admin'));
-
--- 2. CLASSES & TEACHERS (School CRUD isolation)
-DROP POLICY IF EXISTS classes_isolation ON public.classes;
-CREATE POLICY classes_isolation ON public.classes FOR ALL
-USING (school_id = public.get_auth_school_id()) WITH CHECK (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS teachers_isolation ON public.teachers_cloud;
-CREATE POLICY teachers_isolation ON public.teachers_cloud FOR ALL
-USING (school_id = public.get_auth_school_id()) WITH CHECK (school_id = public.get_auth_school_id());
-
--- 3. STUDENTS_CLOUD (Teacher READ, Headteacher CRUD & Approval)
-DROP POLICY IF EXISTS students_select ON public.students_cloud;
-CREATE POLICY students_select ON public.students_cloud FOR SELECT
-USING (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS students_insert_headteacher ON public.students_cloud;
-CREATE POLICY students_insert_headteacher ON public.students_cloud FOR INSERT
-WITH CHECK ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')));
-
-DROP POLICY IF EXISTS students_update_headteacher ON public.students_cloud;
-CREATE POLICY students_update_headteacher ON public.students_cloud FOR UPDATE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')))
-WITH CHECK (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS students_delete_headteacher ON public.students_cloud;
-CREATE POLICY students_delete_headteacher ON public.students_cloud FOR DELETE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')));
-
--- 4. ATTENDANCE (Final Records)
-DROP POLICY IF EXISTS attendance_select_isolation ON public.attendance;
-CREATE POLICY attendance_select_isolation ON public.attendance FOR SELECT
-USING (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS attendance_insert_teacher ON public.attendance;
-CREATE POLICY attendance_insert_teacher ON public.attendance FOR INSERT
-WITH CHECK ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() = 'teacher'));
-
-DROP POLICY IF EXISTS attendance_update_headteacher ON public.attendance;
-CREATE POLICY attendance_update_headteacher ON public.attendance FOR UPDATE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')))
-WITH CHECK (school_id = public.get_auth_school_id());
-
-DROP POLICY IF EXISTS attendance_delete_headteacher ON public.attendance;
-CREATE POLICY attendance_delete_headteacher ON public.attendance FOR DELETE
-USING ((school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() IN ('headteacher', 'admin')));
-
--- 5. NEW: ATTENDANCE QUEUE (Bulk Staging)
-DROP POLICY IF EXISTS attendance_queue_insert_teacher ON public.attendance_queue;
-CREATE POLICY attendance_queue_insert_teacher
-ON public.attendance_queue
-FOR INSERT
-WITH CHECK (
-    (school_id = public.get_auth_school_id()) AND (public.get_auth_user_role() = 'teacher')
-);
-
--- Note: The system must use the 'service_role' or a dedicated webhook key to UPDATE/DELETE queue status.
--- This policy allows the backend processor to manage the queue.
-DROP POLICY IF EXISTS attendance_queue_manage_system ON public.attendance_queue;
-CREATE POLICY attendance_queue_manage_system
-ON public.attendance_queue
-FOR ALL
-USING (public.get_auth_user_role() = 'service_role')
-WITH CHECK (public.get_auth_user_role() = 'service_role');
-
 
 
 

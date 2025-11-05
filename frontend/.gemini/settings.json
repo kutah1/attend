@@ -27,13 +27,7 @@
         "./"  // path to allowed directory
       ]
     },
-    "git": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@modelcontextprotocol/server-git"
-      ]
-    },
+  
     "memory": {
       "command": "npx",
       "args": [
@@ -50,13 +44,7 @@
       "env": {
         "FIGMA_API_KEY": "<YOUR_API_KEY>"
       }
-    },
-    "openapi": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@modelcontextprotocol/server-openapi"
-      ]
     }
+
   }
 }

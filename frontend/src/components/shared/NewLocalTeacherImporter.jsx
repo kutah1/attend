@@ -66,11 +66,10 @@ const NewLocalTeacherImporter = ({ open, onClose, onImportSuccess }) => {
               last_name: last_name,
               email: email || null,
               role: 'teacher',
-              approved: true, // Headteacher imports are auto-approved
+              approved: false, // Headteacher imports require approval
               department: department || null,
               created_at: new Date().toISOString(),
               updated_at: new Date().toISOString(),
-              needs_sync: 1,
             };
 
             try {

@@ -5,7 +5,7 @@ import useAuthStore from '../../../stores/authStore';
 import useAttendanceStore from '../../../stores/attendanceStore';
 import useClassStore from '../../../stores/classStore';
 import useStudentStore from '../../../stores/studentStore';
-import { syncAttendance } from '../../../services/syncService';
+import { syncAttendanceForTeacher as syncAttendance } from '../../../services/attendanceSyncService';
 import { db } from '../../../db'; // Import db for direct Dexie operations
 import { format } from 'date-fns';
 import { incrementAttendanceRecordsMarked } from '../../../utils/usageCounterHelpers';

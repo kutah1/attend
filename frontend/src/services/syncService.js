@@ -9,6 +9,11 @@ import useApprovalStore from '../stores/approvalStore';
 import useClassStore from '../stores/classStore';
 import useAttendanceStore from '../stores/attendanceStore';
 import useUsageCounterStore from '../stores/usageCounterStore';
+import { attendanceSyncService } from './attendanceSyncService';
+import { schoolSyncService } from './schoolSyncService';
+import { classSyncService } from './classSyncService';
+import { teacherSyncService } from './teacherSyncService';
+import { studentSyncService } from './studentSyncService';
 
 // Sync status observable
 export const syncStatus = new BehaviorSubject({ 
@@ -70,9 +75,11 @@ class SyncService {
       syncStatus.next({ status: 'syncing', progress: 50, error: null });
 
       await Promise.all([
-        this.syncStudents(),
-        this.syncTeachers(),
-        this.syncAttendance(),
+        studentSyncService.syncStudents(),
+        teacherSyncService.syncTeachers(),
+        attendanceSyncService.syncAttendance(),
+        schoolSyncService.syncSchools(),
+        classSyncService.syncClasses(),
         this.syncStagedImports(),
         this.syncUsageCounters(),
       ]);
@@ -99,86 +106,18 @@ class SyncService {
 
     try {
       // Pull Classes
-      const { data: classes, error: classesError } = await supabase
-        .from('classes')
-        .select('*')
-        .eq('school_id', schoolId)
-        .gt('updated_at', lastSyncTimes.get('classes') || new Date(0).toISOString());
-      if (classesError) throw classesError;
-      if (classes.length > 0) await db.classes.bulkPut(classes);
-      await db.sync_meta.update('classes', { last_sync_at: new Date().toISOString() });
+      await classSyncService.pullClasses(schoolId);
 
       // Pull Teachers
-      // Fetch all teachers for the school_id, regardless of updated_at, to ensure pending teachers are always considered.
-      const { data: allCloudTeachers, error: allTeachersError } = await supabase
-        .from('teachers_cloud')
-        .select('*')
-        .eq('school_id', schoolId);
-      if (allTeachersError) throw allTeachersError;
-
-      if (allCloudTeachers && allCloudTeachers.length > 0) {
-        const localTeachersMap = new Map((await db.teachers_local.where('school_id').equals(schoolId).toArray()).map(t => [t.teacher_code, t]));
-        
-        const mergedTeachers = allCloudTeachers.map(cloudTeacher => {
-          const localTeacher = localTeachersMap.get(cloudTeacher.teacher_code);
-          if (localTeacher) {
-            return {
-              ...localTeacher,
-              ...cloudTeacher,
-              first_name: localTeacher.first_name || cloudTeacher.first_name, 
-              last_name: localTeacher.last_name || cloudTeacher.last_name,
-              email: localTeacher.email || cloudTeacher.email,
-              needs_sync: 0,
-            };
-          } else {
-            return { ...cloudTeacher, needs_sync: 0 };
-          }
-        });
-        console.log('[SyncService] Merged teachers before bulkPut (pullAllTables):', mergedTeachers);
-        await db.teachers_local.bulkPut(mergedTeachers);
-      }
-      // Update sync meta for teachers_local based on the latest updated_at from all cloud teachers
-      const latestTeacherUpdate = allCloudTeachers.reduce((latest, teacher) => {
-        const teacherUpdatedAt = new Date(teacher.updated_at);
-        return teacherUpdatedAt > latest ? teacherUpdatedAt : latest;
-      }, new Date(0));
-      await db.sync_meta.update('teachers_local', { last_sync_at: latestTeacherUpdate.toISOString() });
+      await teacherSyncService.pullTeachers(schoolId);
 
       // Pull Students
-      const { data: cloudStudents, error: studentsError } = await supabase
-        .from('students_cloud')
-        .select('*')
-        .eq('school_id', schoolId)
-        .gt('updated_at', lastSyncTimes.get('students_local') || new Date(0).toISOString());
-      if (studentsError) throw studentsError;
-      if (cloudStudents && cloudStudents.length > 0) {
-        // Map local students by student_code for efficient lookup
-        const localStudentsMap = new Map((await db.students_local.where('school_id').equals(schoolId).toArray()).map(s => [s.student_code, s]));
-
-        const mergedStudents = cloudStudents.map(cloudStudent => {
-          const localStudent = localStudentsMap.get(cloudStudent.student_code); // Match by student_code
-          if (localStudent) {
-            // Merge, preserving local PII
-            return {
-              ...localStudent, // Start with local data
-              ...cloudStudent, // Overlay cloud data (non-PII fields)
-              // Explicitly keep local PII if cloud doesn't provide it (which it shouldn't)
-              first_name: localStudent.first_name || cloudStudent.first_name,
-              last_name: localStudent.last_name || cloudStudent.last_name,
-              needs_sync: 0,
-            };
-          } else {
-            // New student from cloud, PII will be populated from local import staging or other means
-            return { ...cloudStudent, needs_sync: 0 };
-          }
-        });
-        await db.students_local.bulkPut(mergedStudents);
-      }
-      await db.sync_meta.update('students_local', { last_sync_at: new Date().toISOString() });
+      await studentSyncService.syncStudentsFromCloud(schoolId);
 
       // Pull Schools and Usage Counters
-      await this.pullSchools(schoolId);
+      await schoolSyncService.pullSchools(schoolId);
       await this.pullUsageCounters(schoolId);
+      await attendanceSyncService.pullAttendance(schoolId);
 
     } catch (error) {
       toast.error('Error pulling tables:', error);
@@ -186,21 +125,6 @@ class SyncService {
     }
   }
 
-  async pullSchools(schoolId) {
-    if (!schoolId) return;
-    try {
-      const { data: schools, error } = await supabase
-        .from('schools')
-        .select('*')
-        .eq('id', schoolId); // Assuming a school only syncs its own data
-      if (error) throw error;
-      if (schools.length > 0) await db.schools.bulkPut(schools);
-      console.log(`[SyncService] Pulled ${schools.length} school records.`);
-    } catch (error) {
-      toast.error('Error pulling schools:', error);
-      throw error;
-    }
-  }
 
   async pullUsageCounters(schoolId) {
     if (!schoolId) return;
@@ -267,37 +191,6 @@ class SyncService {
     }
   }
 
-  async syncAttendance() {
-    try {
-      const attendanceToSync = await db.attendance
-        .where('needs_sync')
-        .equals(1)
-        .toArray();
-
-      if (attendanceToSync.length === 0) return;
-
-      // Prepare records for Supabase. Remove local-only fields.
-      const recordsForSupabase = attendanceToSync.map(record => {
-        const { needs_sync, ...rest } = record; // Only remove needs_sync
-        return { ...rest, updated_at: new Date().toISOString() };
-      });
-
-      const { error } = await supabase.from('attendance').upsert(recordsForSupabase, { onConflict: 'student_code,date,school_id' });
-
-      if (error) throw error;
-
-      // Mark as synced in local DB
-      await db.attendance.bulkUpdate(attendanceToSync.map(record => ({
-        key: record.id,
-        changes: { needs_sync: 0, server_updated_at: new Date().toISOString() }
-      })));
-
-      console.log(`Synced ${attendanceToSync.length} attendance records.`);
-    } catch (error) {
-      toast.error('Error syncing attendance:', error);
-      throw error;
-    }
-  }
 
   async processQueue() {
     const queuedItems = await db.sync_queue
@@ -336,103 +229,7 @@ class SyncService {
     }
   }
 
-  async syncStudents(retryCount = 0) {
-    try {
-      // Get students that need syncing
-      const students = await db.students_local
-        .where('needs_sync')
-        .equals(1)
-        .toArray();
 
-      // Get latest server timestamps for each student
-      const { data: serverData } = await supabase
-        .from('students_cloud')
-        .select('student_code, updated_at')
-        .in('student_code', students.map(s => s.student_code));
-
-      const serverMap = new Map(serverData?.map(s => [s.student_code, new Date(s.updated_at)]));
-
-      // Split into updates and inserts
-      for (const student of students) {
-        const serverTimestamp = serverMap.get(student.student_code);
-
-        if (!serverTimestamp || new Date(student.local_updated_at) > serverTimestamp) {
-          try {
-            // Remove local-only fields before sync
-            const { needs_sync: _, first_name, last_name, ...syncData } = student;
-
-            await supabase
-              .from('students_cloud')
-              .upsert(syncData);
-
-            // Mark as synced
-            await db.students_local
-              .where('student_code')
-              .equals(student.student_code)
-              .modify({ needs_sync: 0 });
-          } catch (error) {
-            if (retryCount < MAX_RETRIES) {
-              await new Promise(resolve => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
-              return this.syncStudents(retryCount + 1);
-            }
-            throw error;
-          }
-        }
-      }
-    } catch (error) {
-      toast.error('Error syncing students:', error);
-      throw error;
-    }
-  }
-
-  async syncTeachers(retryCount = 0) {
-    try {
-      const teachers = await db.teachers_local
-        .where('needs_sync')
-        .equals(1)
-        .toArray();
-
-      // Get latest server timestamps for each teacher
-      const { data: serverData } = await supabase
-        .from('teachers_cloud')
-        .select('teacher_code, updated_at')
-        .in('teacher_code', teachers.map(t => t.teacher_code));
-
-      const serverMap = new Map(serverData?.map(t => [t.teacher_code, new Date(t.updated_at)]));
-
-      // Split into updates and inserts
-      for (const teacher of teachers) {
-        const serverTimestamp = serverMap.get(teacher.teacher_code);
-
-        if (!serverTimestamp || new Date(teacher.local_updated_at) > serverTimestamp) {
-          try {
-            // Remove local-only fields and PII before sync
-            const { needs_sync: _, first_name, last_name, email, ...syncData } = teacher;
-
-            console.log('[SyncService] Pushing to teachers_cloud (syncData):', syncData);
-            await supabase
-              .from('teachers_cloud')
-              .upsert(syncData);
-
-            // Mark as synced
-            await db.teachers_local
-              .where('teacher_code')
-              .equals(teacher.teacher_code)
-              .modify({ needs_sync: 0 });
-          } catch (error) {
-            if (retryCount < MAX_RETRIES) {
-              await new Promise(resolve => setTimeout(resolve, Math.pow(2, retryCount) * 1000));
-              return this.syncTeachers(retryCount + 1);
-            }
-            throw error;
-          }
-        }
-      }
-    } catch (error) {
-      toast.error('Error syncing teachers:', error);
-      throw error;
-    }
-  }
 
   async cleanupExpiredRecords() {
     const thirtyDaysAgo = new Date();
@@ -634,30 +431,6 @@ class SyncService {
     }
   }
 
-  /**
-   * Sync classes from cloud
-   */
-  async syncClasses() {
-    try {
-      const { data: cloudClasses, error } = await supabase
-        .from('classes')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      for (const cls of cloudClasses) {
-        const localClass = await db.classes.get(cls.id);
-        
-        if (!localClass || localClass.updated_at < cls.updated_at) {
-          await db.classes.put(cls);
-        }
-      }
-    } catch (error) {
-      toast.error('Failed to sync classes:', error);
-      throw error;
-    }
-  }
 
   /**
    * Start periodic sync
@@ -693,67 +466,7 @@ class SyncService {
 // Export singleton instance
 export const syncService = new SyncService();
 
-export const syncStudents = (schoolId) => {
-  const { setStudents, setLastSync } = useStudentStore.getState();
 
-  const fetchAndSetStudents = async () => {
-    if (!schoolId) return;
-
-    try {
-      const { data, error } = await supabase
-        .from('students_cloud')
-        .select('id, student_code, class_id, status, enrolled_at, created_at, updated_at')
-        .eq('school_id', schoolId);
-
-      if (error) throw error;
-
-      setStudents(data);
-      setLastSync(new Date());
-    } catch (err) {
-      console.error('Error fetching cloud students:', err);
-    }
-  };
-
-  // Initial fetch
-  fetchAndSetStudents();
-
-  // Poll for updates every 5 seconds
-  const intervalId = setInterval(fetchAndSetStudents, 5000);
-
-  // Return a function to clear the interval
-  return () => clearInterval(intervalId);
-};
-
-export const syncTeachers = (schoolId) => {
-  const { setTeachers, setLastSync } = useTeacherStore.getState();
-
-  const fetchAndSetTeachers = async () => {
-    if (!schoolId) return;
-
-    try {
-      const { data, error } = await supabase
-        .from('teachers_cloud')
-        .select('id, teacher_code, role, approved, department, created_at, updated_at')
-        .eq('school_id', schoolId);
-
-      if (error) throw error;
-
-      setTeachers(data);
-      setLastSync(new Date());
-    } catch (err) {
-      console.error('Error fetching cloud teachers:', err);
-    }
-  };
-
-  // Initial fetch
-  fetchAndSetTeachers();
-
-  // Poll for updates every 5 seconds
-  const intervalId = setInterval(fetchAndSetTeachers, 5000);
-
-  // Return a function to clear the interval
-  return () => clearInterval(intervalId);
-};
 
 export const syncApprovals = () => {
   const { students } = useStudentStore.getState();
@@ -767,82 +480,4 @@ export const syncApprovals = () => {
   setPendingTeachers(pendingTeachers);
 };
 
-export const syncClasses = (schoolId) => {
-  const { setClasses, setLastSync } = useClassStore.getState();
 
-  const fetchAndSetClasses = async () => {
-    if (!schoolId) return;
-
-    try {
-      const { data, error } = await supabase
-        .from('classes')
-        .select('*')
-        .eq('school_id', schoolId);
-
-      if (error) throw error;
-
-      setClasses(data);
-      setLastSync(new Date());
-    } catch (err) {
-      console.error('Error fetching cloud classes:', err);
-    }
-  };
-
-  // Initial fetch
-  fetchAndSetClasses();
-
-  // Poll for updates every 5 seconds
-  const intervalId = setInterval(fetchAndSetClasses, 5000);
-
-  // Return a function to clear the interval
-  return () => clearInterval(intervalId);
-};
-
-export const syncAttendance = (teacherId) => {
-  const { setAttendanceRecords, setLastSync } = useAttendanceStore.getState();
-
-  const fetchAndSetAttendance = async () => {
-    if (!teacherId) return;
-
-    try {
-      // First, get all unique class_ids associated with this teacher from the attendance table
-      const { data: teacherAttendance, error: attendanceError } = await supabase
-        .from('attendance')
-        .select('class_id')
-        .eq('teacher_id', teacherId)
-        .limit(1000); // Limit to avoid fetching too much data
-
-      if (attendanceError) throw attendanceError;
-
-      const classIds = [...new Set(teacherAttendance.map(record => record.class_id))];
-
-      if (classIds.length === 0) {
-        setAttendanceRecords([]);
-        setLastSync(new Date());
-        return;
-      }
-
-      // Then, fetch all attendance records for those class_ids
-      const { data, error } = await supabase
-        .from('attendance')
-        .select('id, student_id, class_id, date, status, notes, local_updated_at, server_updated_at, conflict_version')
-        .in('class_id', classIds);
-
-      if (error) throw error;
-
-      setAttendanceRecords(data);
-      setLastSync(new Date());
-    } catch (err) {
-      console.error('Error fetching cloud attendance:', err);
-    }
-  };
-
-  // Initial fetch
-  fetchAndSetAttendance();
-
-  // Poll for updates every 5 seconds
-  const intervalId = setInterval(fetchAndSetAttendance, 5000);
-
-  // Return a function to clear the interval
-  return () => clearInterval(intervalId);
-};

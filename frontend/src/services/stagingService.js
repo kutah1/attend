@@ -4,6 +4,7 @@ import useStagingStore from '../stores/stagingStore';
 import { liveQuery } from 'dexie';
 
 import { v4 as uuidv4 } from 'uuid';
+import { supabase } from '../utils/supabaseClient';
 const processStagingData = async () => {
   const setStatus = useStagingStore.getState().setStatus;
   const setError = useStagingStore.getState().setError;
@@ -26,8 +27,24 @@ const processStagingData = async () => {
 
       switch (entry.data_type) {
         case 'student':
+        case 'local_student':
         case 'local_student_data':
-          await db.students_local.bulkPut(dataWithIds);
+          for (const studentData of dataWithIds) {
+            const existingStudent = await db.students_local.where('student_code').equals(studentData.student_code).first();
+            if (existingStudent) {
+              // Update existing student, preserving original id and PII if not provided in new data
+              await db.students_local.update(existingStudent.id, {
+                ...studentData,
+                id: existingStudent.id, // Ensure original ID is kept
+                first_name: studentData.first_name || existingStudent.first_name,
+                last_name: studentData.last_name || existingStudent.last_name,
+                needs_sync: 1, // Mark for sync
+              });
+            } else {
+              // Add new student
+              await db.students_local.add({ ...studentData, needs_sync: 1 });
+            }
+          }
           break;
         case 'teacher':
         case 'local_teacher_data':

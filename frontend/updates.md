@@ -7,3 +7,8 @@ teacherSyncService.js:23 Syncing teacher data: {id: '68c8b9f2-5d5f-4450-894a-5ad
 teacherSyncService.js:23 Syncing teacher data: {id: 'f8e8084a-ac62-4fd4-a21d-02ba24b83225', school_id: '3a15c34b-5e3a-4680-be0f-945b1e48e5d7', teacher_code: 'TCH004', role: 'teacher', approved: false, …}
 
 Syncing teacher data: 
+
+take a look at updates.md it appears that the teachers, schools and classes tables in db.js  │
+│   sync well with corresponding PII-free cloud tables in Plan0.md but there appears to be not   │
+│   even 1 log or functioning sync for the students and attendance tables both local and in the  │      
+│   cloud but first read GEMINI.md before looking into this

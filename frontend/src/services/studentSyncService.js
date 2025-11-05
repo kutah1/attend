@@ -20,9 +20,11 @@ class StudentSyncService {
         return cloudData;
       });
 
+      console.log('Attempting to upsert student records to cloud:', cloudSafeRecords);
       const { error } = await supabase
         .from('students_cloud')
         .upsert(cloudSafeRecords, { onConflict: 'student_code', ignoreDuplicates: false });
+      console.log('Supabase upsert error (students):', error);
 
       if (error) {
         throw new Error(error.message);
@@ -68,8 +70,13 @@ class StudentSyncService {
 
             if (existingLocal) {
                 if (new Date(cloudRecord.updated_at) > new Date(existingLocal.updated_at)) {
-                    const { id, first_name, last_name, ...localData } = existingLocal;
-                    await db.students_local.update(id, { ...localData, ...cloudRecord });
+                    // Preserve local PII (first_name, last_name) when updating from cloud
+                    await db.students_local.update(existingLocal.id, {
+                        ...cloudRecord,
+                        first_name: existingLocal.first_name,
+                        last_name: existingLocal.last_name,
+                        needs_sync: 0, // Mark as synced
+                    });
                 }
             } else {
                 await db.students_local.add({

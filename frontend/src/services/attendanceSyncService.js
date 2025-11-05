@@ -19,7 +19,9 @@ class AttendanceSyncService {
         return rest;
       });
 
+      console.log('Attempting to upsert attendance records to cloud:', recordsForSupabase);
       const { error } = await supabase.from('attendance').upsert(recordsForSupabase, { onConflict: 'student_code,date,school_id' });
+      console.log('Supabase upsert error (attendance):', error);
 
       if (error) throw error;
 
@@ -96,7 +98,17 @@ class AttendanceSyncService {
       if (error) throw error;
 
       if (cloudAttendance && cloudAttendance.length > 0) {
-        await db.attendance.bulkPut(cloudAttendance);
+        const localAttendanceRecords = [];
+        for (const cloudRecord of cloudAttendance) {
+          const student = await db.students_local.get(cloudRecord.student_id);
+          localAttendanceRecords.push({
+            ...cloudRecord,
+            student_fname: student ? student.first_name : 'Unknown',
+            student_lname: student ? student.last_name : 'Student',
+            needs_sync: 0, // Mark as synced
+          });
+        }
+        await db.attendance.bulkPut(localAttendanceRecords);
       }
 
       await db.sync_meta.update('attendance', { last_sync_at: new Date().toISOString() });

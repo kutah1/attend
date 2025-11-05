@@ -32,7 +32,7 @@ class SyncService {
     this.teacherCode = null; // Initialize teacherCode
     this.userRole = null; // Initialize userRole
     this.schoolId = null; // Initialize schoolId
-    
+
     // Setup online/offline listeners
     window.addEventListener('online', this.handleOnline);
     window.addEventListener('offline', this.handleOffline);
@@ -42,13 +42,15 @@ class SyncService {
     this.teacherCode = teacherCode;
   }
 
+  
+  setSchoolId(schoolId) {
+    this.schoolId = schoolId;
+  }
   setUserRole(role) {
     this.userRole = role;
   }
 
-  setSchoolId(schoolId) {
-    this.schoolId = schoolId;
-  }
+
 
   handleOnline = () => {
     this.isOnline = true;
@@ -64,7 +66,7 @@ class SyncService {
   /**
    * Main sync function that orchestrates all sync operations
    */
-  async sync(schoolId) {
+  async syncAll(schoolId) {
     if (!this.isOnline || this.isSyncing) return;
     this.isSyncing = true;
 
